@@ -33,7 +33,7 @@ const PRESETS = [60, 180, 300, 600, 900, 1500, 1800, 2700, 3600];
 
 const prefs = Object.assign({
   mode: 'timer', theme: 'aurora', birth: '2005-09-24', lifespan: 80,
-  h24: false, seconds: true, dir: 'down', sound: true, volume: .7,
+  h24: false, seconds: true, dir: 'down', sound: true, volume: .7, chime: 'bell',
   cities: ['America/New_York', 'Europe/London', 'Asia/Tokyo', 'Australia/Sydney'],
 }, store.get('prefs', {}));
 prefs.faces = Object.assign({ timer: 'halo', stopwatch: 'roll', clock: 'flip', life: 'roll' }, prefs.faces);
@@ -70,8 +70,7 @@ function timerRemaining(now) {
   return T.state === 'running' ? Math.max(0, T.endAt - now) : T.state === 'paused' ? T.remaining : T.state === 'done' ? 0 : T.duration;
 }
 
-function model(now) {
-  const mode = prefs.mode;
+function model(now, mode = prefs.mode) {
   if (mode === 'timer') {
     const rem = timerRemaining(now), dur = T.duration || 1;
     if (T.state === 'done') {
@@ -444,8 +443,7 @@ function mountFace() {
   fitEl.classList.remove('enter'); void fitEl.offsetWidth; fitEl.classList.add('enter');
   face.update(model(Date.now()));
   fit();
-  $$('.face-opt').forEach(b => b.classList.toggle('active', b.dataset.face === id));
-  $('#faceFor').textContent = '· ' + prefs.mode;
+  faceEdit = prefs.mode; renderFaceGrid();
 }
 
 function fit() {
@@ -481,11 +479,29 @@ function bell(t0, f, vol) {
     o.connect(g).connect(out); o.start(t0); o.stop(t0 + dur + .05);
   }
 }
-function chime() {
-  if (!prefs.sound) return;
+function beep(t0, f, dur, vol, type) {
+  const a = actx, o = a.createOscillator(), g = a.createGain();
+  o.type = type; o.frequency.value = f;
+  g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + .004);
+  g.gain.setValueAtTime(vol, t0 + dur - .01); g.gain.linearRampToValueAtTime(0, t0 + dur);
+  o.connect(g).connect(a.destination); o.start(t0); o.stop(t0 + dur + .02);
+}
+function marimba(t0, f, vol) {
+  const a = actx;
+  for (const [r, amp, dur] of [[1, 1, .9], [4, .25, .12], [10, .06, .05]]) {
+    const o = a.createOscillator(), g = a.createGain();
+    o.type = 'sine'; o.frequency.value = f * r;
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(amp * vol, t0 + .003); g.gain.exponentialRampToValueAtTime(.0001, t0 + dur);
+    o.connect(g).connect(a.destination); o.start(t0); o.stop(t0 + dur + .05);
+  }
+}
+function chime(force) {
+  if (!prefs.sound && !force) return;
   const a = audio(); if (!a) return;
-  const t = a.currentTime + .05, v = prefs.volume * .22;
-  [880, 1108.73, 1318.51, 1760].forEach((f, i) => bell(t + i * .22, f, v * (i === 3 ? 1.2 : 1)));
+  const t = a.currentTime + .05, v = prefs.volume;
+  if (prefs.chime === 'digital') [0, .16, .32, .48].forEach(d => { beep(t + d, 2093, .08, v * .07, 'square'); beep(t + .8 + d, 2093, .08, v * .07, 'square'); });
+  else if (prefs.chime === 'marimba') [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5].forEach((f, i) => marimba(t + i * .13 + (i > 3 ? .12 : 0), f, v * .5));
+  else [880, 1108.73, 1318.51, 1760].forEach((f, i) => bell(t + i * .22, f, v * .22 * (i === 3 ? 1.2 : 1)));
 }
 let chimeTimer = null, chimeCount = 0;
 function startAlarm() {
@@ -689,10 +705,6 @@ function renderLife(now) {
   if (!box.childElementCount) stats.forEach(() => box.append(h('div', 'stat', '<b></b><span></span>')));
   stats.forEach(([v, l], i) => { const c = box.children[i]; c.firstChild.textContent = v; c.lastChild.textContent = l + ' left'; });
 }
-$('#optBirth').value = prefs.birth;
-$('#optSpan').value = prefs.lifespan;
-$('#optBirth').addEventListener('change', e => { if (e.target.value) { prefs.birth = e.target.value; savePrefs(); lifeKey = ''; } });
-$('#optSpan').addEventListener('change', e => { prefs.lifespan = clamp(Math.round(+e.target.value || 80), 1, 130); e.target.value = prefs.lifespan; savePrefs(); lifeKey = ''; });
 
 /* ───────────── Mode / face / theme ───────────── */
 function setMode(mode) {
@@ -720,48 +732,133 @@ function setTheme(id) {
 function stepTheme() { const i = THEMES.findIndex(t => t[0] === prefs.theme); setTheme(THEMES[(i + 1) % THEMES.length][0]); }
 
 /* ───────────── Settings drawer ───────────── */
-const FACE_ICONS = {
-  halo: '<svg viewBox="0 0 56 40" fill="none" stroke="currentColor" stroke-width="2"><circle cx="28" cy="20" r="16" opacity=".25"/><path d="M28 4a16 16 0 0 1 14 23.5" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"/><text x="28" y="24" font-size="10" text-anchor="middle" fill="currentColor" stroke="none" font-family="Inter">5:00</text></svg>',
-  flip: '<svg viewBox="0 0 56 40"><rect x="8" y="6" width="18" height="28" rx="3" fill="var(--card-top)" stroke="var(--line)"/><rect x="30" y="6" width="18" height="28" rx="3" fill="var(--card-top)" stroke="var(--line)"/><path d="M8 20h40" stroke="rgba(0,0,0,.5)"/><text x="17" y="26" font-size="16" text-anchor="middle" fill="currentColor" font-weight="600" font-family="Inter">4</text><text x="39" y="26" font-size="16" text-anchor="middle" fill="currentColor" font-weight="600" font-family="Inter">2</text></svg>',
-  segment: `<svg viewBox="0 0 56 40"><g transform="translate(14 4) scale(.32)">${Object.values(SEGS).map((p, i) => `<polygon points="${p}" fill="var(--seg-on)" opacity="${i === 6 ? .15 : 1}"/>`).join('')}</g><g transform="translate(34 4) scale(.32)">${Object.entries(SEGS).map(([k, p]) => `<polygon points="${p}" fill="var(--seg-on)" opacity="${'bc'.includes(k) ? 1 : .15}"/>`).join('')}</g></svg>`,
-  nixie: '<svg viewBox="0 0 56 40"><rect x="17" y="2" width="22" height="36" rx="11" fill="#1a110b" stroke="rgba(255,200,150,.3)"/><text x="28" y="28" font-size="20" text-anchor="middle" fill="#ffc890" style="filter:drop-shadow(0 0 3px #ff6a00)" font-family="Inter" font-weight="300">7</text></svg>',
-  analog: '<svg viewBox="0 0 56 40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="28" cy="20" r="17" opacity=".4"/><path d="M28 20V9M28 20l7 5"/><path d="M28 20l-9-7" stroke="var(--accent)" stroke-width="1.5"/></svg>',
-  roll: '<svg viewBox="0 0 56 40"><text x="20" y="12" font-size="12" text-anchor="middle" fill="currentColor" opacity=".25" font-family="Inter" font-weight="200">2</text><text x="20" y="28" font-size="18" text-anchor="middle" fill="currentColor" font-family="Inter" font-weight="200">3</text><text x="36" y="28" font-size="18" text-anchor="middle" fill="currentColor" font-family="Inter" font-weight="200">9</text><text x="36" y="40" font-size="12" text-anchor="middle" fill="currentColor" opacity=".25" font-family="Inter" font-weight="200">0</text><path d="M10 33h36" stroke="var(--accent)" stroke-width="2"/></svg>',
-};
+// Faces can be set for any mode from here, not just the one on screen.
+let faceEdit = prefs.mode;
 for (const id of FACES) {
-  const b = h('button', 'face-opt', FACE_ICONS[id] + `<span>${FACE_NAMES[id]}</span>`);
-  b.dataset.face = id; b.addEventListener('click', () => setFace(id)); $('#faceGrid').append(b);
+  const b = h('button', 'face-opt', `<span class="face-prev"></span><span class="tname">${FACE_NAMES[id]}</span>`);
+  b.dataset.face = id;
+  b.addEventListener('click', () => {
+    prefs.faces[faceEdit] = id; savePrefs();
+    faceEdit === prefs.mode ? mountFace() : renderFaceGrid();
+  });
+  $('#faceGrid').append(b);
 }
-for (const [id, name, c1, c2] of THEMES) {
-  const b = h('button', 'theme-opt', `<i style="background:linear-gradient(135deg,${c1},${c2})"></i><span>${name}</span>`);
+function renderFaceGrid() {
+  $$('#faceModeCtl button').forEach(b => b.classList.toggle('active', b.dataset.m === faceEdit));
+  $$('.face-opt').forEach(b => b.classList.toggle('active', b.dataset.face === prefs.faces[faceEdit]));
+  if (previewMode !== faceEdit && document.body.classList.contains('drawer-open')) renderFacePreviews();
+}
+// Each tile holds a real, frozen miniature of the face showing the selected mode.
+let previewMode = null;
+function renderFacePreviews() {
+  previewMode = faceEdit;
+  const m = model(Date.now(), faceEdit);
+  $$('.face-opt').forEach(b => {
+    const box = $('.face-prev', b), fp = h('div', 'fp');
+    box.textContent = ''; box.append(fp);
+    Faces[b.dataset.face](fp, { mode: faceEdit }).update(m);
+    const el = fp.firstElementChild;
+    const k = Math.min((box.clientWidth - 14) / el.offsetWidth, (box.clientHeight - 12) / el.offsetHeight);
+    fp.style.transform = `translate(-50%, -50%) scale(${k})`;
+  });
+}
+$$('#faceModeCtl button').forEach(b => b.addEventListener('click', () => { faceEdit = b.dataset.m; renderFaceGrid(); }));
+
+// Theme tiles are tiny previews of the real thing.
+const THEME_PREVIEW = {
+  aurora: ['#0d0d1f', '#8b7bff', '#3de0d0', '#eef0ff', '#6c4dff'], ember: ['#1a0b06', '#ff6a2b', '#ffc34d', '#fff1e8', '#ff3d1f'],
+  glacier: ['#06121f', '#4cb8ff', '#b9f3ff', '#eaf6ff', '#1f6fff'], verdant: ['#04140c', '#2ff59a', '#d4ff5c', '#eafff3', '#00b36b'],
+  mono: ['#0e0e0e', '#ffffff', '#8a8a8a', '#f5f5f5', '#444'], paper: ['#ebe5d6', '#6b7248', '#a0714a', '#2e2a20', '#d8c9a6'],
+};
+for (const [id, name] of THEMES) {
+  const [bg, a1, a2, ink, glow] = THEME_PREVIEW[id];
+  const b = h('button', 'theme-opt', `<span class="theme-prev"><svg viewBox="0 0 120 62" preserveAspectRatio="xMidYMid slice">
+    <defs><linearGradient id="tp-${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a1}"/><stop offset="1" stop-color="${a2}"/></linearGradient>
+    <radialGradient id="tg-${id}" cx=".15" cy=".1" r=".9"><stop offset="0" stop-color="${glow}" stop-opacity=".55"/><stop offset="1" stop-color="${bg}" stop-opacity="0"/></radialGradient></defs>
+    <rect width="120" height="62" fill="${bg}"/><rect width="120" height="62" fill="url(#tg-${id})"/>
+    <circle cx="36" cy="31" r="18" fill="none" stroke="${ink}" stroke-opacity=".12" stroke-width="3.5"/>
+    <path d="M36 13a18 18 0 1 1-17.1 23.6" fill="none" stroke="url(#tp-${id})" stroke-width="3.5" stroke-linecap="round"/>
+    <text x="36" y="34.5" font-size="9" font-family="Inter" font-weight="300" fill="${ink}" text-anchor="middle">5:00</text>
+    <rect x="66" y="22" width="36" height="5" rx="2.5" fill="${ink}" opacity=".7"/><rect x="66" y="33" width="24" height="4" rx="2" fill="${ink}" opacity=".3"/>
+    <rect x="66" y="42" width="18" height="6" rx="3" fill="url(#tp-${id})"/></svg></span><span class="tname">${name}</span>`);
   b.dataset.theme = id; b.addEventListener('click', () => setTheme(id)); $('#themeGrid').append(b);
 }
+
 for (const [name, tz] of CITIES) {
-  const l = h('label', '', `<input type="checkbox" value="${tz}"> ${name}`);
-  const cb = $('input', l); cb.checked = prefs.cities.includes(tz);
-  cb.addEventListener('change', () => {
-    prefs.cities = CITIES.map(c => c[1]).filter(z => z === tz ? cb.checked : prefs.cities.includes(z));
-    savePrefs(); $('#world').dataset.key = '';
+  const b = h('button', 'city-chip', name);
+  b.dataset.tz = tz;
+  b.addEventListener('click', () => {
+    const on = !prefs.cities.includes(tz);
+    prefs.cities = CITIES.map(c => c[1]).filter(z => z === tz ? on : prefs.cities.includes(z));
+    savePrefs(); syncSettings();
   });
-  $('#cityGrid').append(l);
+  $('#cityGrid').append(b);
 }
+for (const y of [70, 80, 90, 100]) {
+  const b = h('button', 'chip', `${y} years`); b.dataset.y = y;
+  b.addEventListener('click', () => setSpan(y));
+  $('#spanPresets').append(b);
+}
+function setSpan(y) { prefs.lifespan = clamp(Math.round(+y || 80), 1, 130); savePrefs(); lifeKey = ''; syncSettings(); }
+
 function syncSettings() {
   $$('#dirCtl button').forEach(b => b.classList.toggle('active', b.dataset.dir === prefs.dir));
-  $('#optSound').checked = prefs.sound; $('#optVol').value = prefs.volume;
+  $$('#soundCtl button').forEach(b => b.classList.toggle('active', b.dataset.s === prefs.chime));
+  $('#optSound').checked = prefs.sound;
+  const vol = $('#optVol'); vol.value = prefs.volume; vol.style.setProperty('--v', prefs.volume * 100 + '%');
+  $('#volVal').textContent = Math.round(prefs.volume * 100) + '%';
   $('#opt24').checked = prefs.h24; $('#optSec').checked = prefs.seconds;
+  $('#h24Hint').textContent = prefs.h24 ? '14:30, not 2:30 PM' : '2:30 PM, not 14:30';
   $('#q24').classList.toggle('active', prefs.h24); $('#qSec').classList.toggle('active', prefs.seconds);
+  $$('.city-chip').forEach(b => b.classList.toggle('on', prefs.cities.includes(b.dataset.tz)));
+  $('#cityCount').textContent = `${prefs.cities.length} of ${CITIES.length} shown`;
   $('#world').dataset.key = '';
+  if (document.activeElement !== $('#optBirth')) $('#optBirth').value = prefs.birth;
+  if (document.activeElement !== $('#optSpan')) $('#optSpan').value = prefs.lifespan;
+  $$('#spanPresets .chip').forEach(b => b.classList.toggle('active', +b.dataset.y === prefs.lifespan));
+  const L = life(Date.now());
+  const when = new Date(L.end).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+  $('#lifeNote').innerHTML = L.rem > 0
+    ? `You turn ${prefs.lifespan} on <b>${when}</b>, <b>${(L.rem / YEAR).toFixed(1)} years</b> from now.`
+    : `You passed ${prefs.lifespan} on <b>${when}</b>. Every second now is a bonus.`;
 }
 $$('#dirCtl button').forEach(b => b.addEventListener('click', () => { prefs.dir = b.dataset.dir; savePrefs(); syncSettings(); }));
+$$('#soundCtl button').forEach(b => b.addEventListener('click', () => { prefs.chime = b.dataset.s; savePrefs(); syncSettings(); chime(true); }));
 $('#optSound').addEventListener('change', e => { prefs.sound = e.target.checked; savePrefs(); });
-$('#optVol').addEventListener('input', e => { prefs.volume = +e.target.value; savePrefs(); });
-$('#testSound').addEventListener('click', () => { const s = prefs.sound; prefs.sound = true; chime(); prefs.sound = s; });
+$('#optVol').addEventListener('input', e => { prefs.volume = +e.target.value; savePrefs(); syncSettings(); });
+$('#optVol').addEventListener('change', () => chime(true));
+$('#testSound').addEventListener('click', () => chime(true));
 const toggle24 = () => { prefs.h24 = !prefs.h24; savePrefs(); syncSettings(); };
 const toggleSec = () => { prefs.seconds = !prefs.seconds; savePrefs(); syncSettings(); };
 $('#opt24').addEventListener('change', toggle24); $('#q24').addEventListener('click', toggle24);
 $('#optSec').addEventListener('change', toggleSec); $('#qSec').addEventListener('click', toggleSec);
+$('#optBirth').addEventListener('change', e => { if (e.target.value) { prefs.birth = e.target.value; savePrefs(); lifeKey = ''; syncSettings(); } });
+$('#optSpan').addEventListener('change', e => setSpan(e.target.value));
+$('#optSpan').addEventListener('keydown', e => {
+  if (e.key === 'ArrowUp') { e.preventDefault(); setSpan(prefs.lifespan + 1); }
+  if (e.key === 'ArrowDown') { e.preventDefault(); setSpan(prefs.lifespan - 1); }
+  if (e.key === 'Enter') e.target.blur();
+});
+$('#spanDown').addEventListener('click', () => setSpan(prefs.lifespan - 1));
+$('#spanUp').addEventListener('click', () => setSpan(prefs.lifespan + 1));
 
-const openDrawer = open => document.body.classList.toggle('drawer-open', open);
+// Two-step reset so a stray click can't wipe everything.
+let armT;
+$('#resetAll').addEventListener('click', e => {
+  const b = e.currentTarget;
+  if (!b.classList.contains('armed')) {
+    b.classList.add('armed'); b.textContent = 'Click again to reset';
+    clearTimeout(armT); armT = setTimeout(() => { b.classList.remove('armed'); b.textContent = 'Reset all settings'; }, 3000);
+    return;
+  }
+  try { Object.keys(localStorage).filter(k => k.startsWith('chrono:')).forEach(k => localStorage.removeItem(k)); } catch {}
+  location.reload();
+});
+
+const openDrawer = open => {
+  document.body.classList.toggle('drawer-open', open);
+  if (open) { faceEdit = prefs.mode; previewMode = null; renderFaceGrid(); syncSettings(); setTimeout(() => $('#closeDrawer').focus({ preventScroll: true }), 50); }
+};
 $('#settingsBtn').addEventListener('click', () => openDrawer(true));
 $('#closeDrawer').addEventListener('click', () => openDrawer(false));
 $('#scrim').addEventListener('click', () => openDrawer(false));
