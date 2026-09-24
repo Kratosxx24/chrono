@@ -32,10 +32,11 @@ const CITIES = [
 const PRESETS = [60, 180, 300, 600, 900, 1500, 1800, 2700, 3600];
 
 const prefs = Object.assign({
-  mode: 'timer', faces: { timer: 'halo', stopwatch: 'roll', clock: 'flip' }, theme: 'aurora',
+  mode: 'timer', theme: 'aurora', birth: '2005-09-24', lifespan: 80,
   h24: false, seconds: true, dir: 'down', sound: true, volume: .7,
   cities: ['America/New_York', 'Europe/London', 'Asia/Tokyo', 'Australia/Sydney'],
 }, store.get('prefs', {}));
+prefs.faces = Object.assign({ timer: 'halo', stopwatch: 'roll', clock: 'flip', life: 'roll' }, prefs.faces);
 const savePrefs = () => store.set('prefs', prefs);
 
 const T = Object.assign({ duration: 300000, state: 'idle', endAt: 0, remaining: 0, doneAt: 0 }, store.get('timer', {}));
@@ -57,6 +58,13 @@ const clockStr = (d, secs = false) => {
 };
 
 /* ───────────── Model ───────────── */
+const DAY = 864e5, YEAR = 365.2425 * DAY;
+function life(now) {
+  const [y, mo, d] = (prefs.birth || '2005-09-24').split('-').map(Number);
+  const birth = new Date(y, mo - 1, d).getTime();
+  const end = new Date(y + prefs.lifespan, mo - 1, d).getTime();
+  return { birth, end, rem: end - now, span: end - birth, age: (now - birth) / YEAR };
+}
 function swElapsed(now) { return W.acc + (W.state === 'running' ? now - W.startAt : 0); }
 function timerRemaining(now) {
   return T.state === 'running' ? Math.max(0, T.endAt - now) : T.state === 'paused' ? T.remaining : T.state === 'done' ? 0 : T.duration;
@@ -77,6 +85,17 @@ function model(now) {
       mode, main: fmt(shown).main, frac: '', remFrac: rem / dur,
       progress: prefs.dir === 'down' ? rem / dur : 1 - rem / dur,
       label: labels[T.state], sub: T.state === 'running' ? 'Ends ' + clockStr(ends) : prefs.dir === 'up' ? 'Target ' + fmt(dur).main : fmt(dur).main + ' total',
+    };
+  }
+  if (mode === 'life') {
+    const L = life(now);
+    const secs = Math.floor(Math.abs(L.rem) / 1000).toLocaleString('en-US');
+    return {
+      mode, main: (L.rem < 0 ? '+' : '') + secs, frac: pad(Math.abs(L.rem) % 1000 / 10),
+      progress: clamp(L.rem / L.span, 0, 1), remFrac: clamp(L.rem / L.span, 0, 1),
+      label: L.rem < 0 ? 'Bonus seconds' : `Seconds until ${prefs.lifespan}`,
+      sub: `Age ${L.age.toFixed(8)} · ${(clamp(1 - L.rem / L.span, 0, 1) * 100).toFixed(4)}% lived`,
+      readout: `${Math.floor(Math.abs(L.rem) / YEAR)}y ${Math.floor(Math.abs(L.rem) % YEAR / DAY)}d`,
     };
   }
   if (mode === 'stopwatch') {
@@ -240,6 +259,7 @@ Faces.segment = (root, ctx) => {
     const el = sv('svg', { viewBox: '0 0 20 100', class: 'seg-sepsvg' + (c === ':' ? ' colon' : '') });
     if (c === ':') { sv('rect', { x: 4, y: 26, width: 11, height: 11, class: 'seg on' }, el); sv('rect', { x: 4, y: 64, width: 11, height: 11, class: 'seg on' }, el); }
     else if (c === '.') sv('rect', { x: 4, y: 86, width: 11, height: 11, class: 'seg on' }, el);
+    else if (c === ',') sv('polygon', { points: '6,84 16,84 12,104 3,104', class: 'seg on' }, el);
     else { sv('rect', { x: -6, y: 45, width: 30, height: 10, class: 'seg on' }, el); if (c === '+') sv('rect', { x: 4, y: 35, width: 10, height: 30, class: 'seg on' }, el); }
     return el;
   };
@@ -269,7 +289,7 @@ Faces.nixie = root => {
     return { el, digs };
   };
   const setTube = (d, v, prev) => { if (prev !== undefined) d.digs[prev].classList.remove('lit'); d.digs[v].classList.add('lit'); };
-  const mkSep = c => h('div', 'nixie-sep' + (c === ':' ? ' colon' : ''), c === ':' ? '<i></i><i></i>' : c === '.' ? '<i style="margin-top:auto;margin-bottom:12px"></i>' : `<b>${c}</b>`);
+  const mkSep = c => h('div', 'nixie-sep' + (c === ':' ? ' colon' : ''), c === ':' ? '<i></i><i></i>' : c === '.' || c === ',' ? '<i style="margin-top:auto;margin-bottom:12px"></i>' : `<b>${c}</b>`);
   const row = glyphRow('nixie-row', mkTube, setTube, mkSep);
   const side = h('div', 'nixie-side'), sfx = h('div', 'sfx');
   const frac = glyphRow('nixie-row small', mkTube, setTube, mkSep);
@@ -299,9 +319,9 @@ Faces.analog = (root, ctx) => {
     const a = i / n * Math.PI * 2 - Math.PI / 2;
     sv('line', { x1: cx + r1 * Math.cos(a), y1: cy + r1 * Math.sin(a), x2: cx + r2 * Math.cos(a), y2: cy + r2 * Math.sin(a), class: cls }, svg);
   };
-  const mode = ctx.mode;
+  const mode = ctx.mode, wedgeMode = mode === 'timer' || mode === 'life';
   let wedge;
-  if (mode === 'timer') wedge = sv('path', { fill: 'url(#wedgeGrad)', opacity: .9 }, svg);
+  if (wedgeMode) wedge = sv('path', { fill: 'url(#wedgeGrad)', opacity: .9 }, svg);
   for (let i = 0; i < 60; i++) tickR(i, 60, i % 5 ? 238 : 226, 246, 'tk' + (i % 5 ? '' : ' major'));
   if (mode === 'clock') {
     for (let i = 1; i <= 12; i++) {
@@ -311,7 +331,7 @@ Faces.analog = (root, ctx) => {
     sv('rect', { x: 330, y: 256, width: 70, height: 28, rx: 6, class: 'datebox' }, svg);
   }
   const lbl = sv('text', { x: C, y: mode === 'clock' ? 180 : 190, class: 'small-lbl' }, svg);
-  const rbox = mode === 'clock' ? null : sv('rect', { x: C - 90, y: 350, width: 180, height: 44, rx: 22, class: 'readbox' }, svg);
+  const rbox = mode === 'clock' ? null : sv('rect', { x: C - 110, y: 350, width: 220, height: 44, rx: 22, class: 'readbox' }, svg);
   const readout = sv('text', { x: C, y: 384, class: 'readout' }, svg);
   const date = mode === 'clock' ? sv('text', { x: 365, y: 270, class: 'datetxt' }, svg) : null;
   // Chronograph subdials for stopwatch.
@@ -334,7 +354,7 @@ Faces.analog = (root, ctx) => {
   };
   const hh = mode === 'clock' ? hand(120, 11, 16, '') : null;
   const mh = mode === 'clock' ? hand(185, 7, 20, '') : null;
-  const secH = hand(mode === 'timer' ? 226 : 214, mode === 'timer' ? 4 : 2.5, mode === 'timer' ? 0 : 42, 'acc');
+  const secH = hand(wedgeMode ? 226 : 214, wedgeMode ? 4 : 2.5, wedgeMode ? 0 : 42, 'acc');
   sv('circle', { cx: C, cy: C, r: 10, class: 'cap' }, svg);
   sv('circle', { cx: C, cy: C, r: 4.5, class: 'cap acc' }, svg);
   const box = h('div', 'analog-wrap'); box.append(svg); root.append(box);
@@ -350,12 +370,12 @@ Faces.analog = (root, ctx) => {
         readout.textContent = '';
         const dt = m.date.toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase() + ' ' + m.date.getDate();
         if (date.textContent !== dt) date.textContent = dt;
-      } else if (mode === 'timer') {
+      } else if (wedgeMode) {
         const f = clamp(m.remFrac, 0, 1), a = f * Math.PI * 2, r = 222;
         const x = C + r * Math.sin(a), y = C - r * Math.cos(a);
         wedge.setAttribute('d', f >= .9999 ? `M${C},${C - r}A${r},${r} 0 1 1 ${C - .01},${C - r}Z` : f <= 0 ? '' : `M${C},${C}L${C},${C - r}A${r},${r} 0 ${f > .5 ? 1 : 0} 1 ${x},${y}Z`);
         rot(secH, f * 360);
-        readout.textContent = m.main;
+        readout.textContent = m.readout || m.main;
       } else {
         const ms = m.total;
         rot(secH, (ms % 60000) / 60000 * 360);
@@ -479,7 +499,7 @@ function stopAlarm() { clearInterval(chimeTimer); document.body.classList.remove
 /* ───────────── Wake lock ───────────── */
 let wake = null;
 async function syncWake() {
-  const want = T.state === 'running' || W.state === 'running' || prefs.mode === 'clock';
+  const want = T.state === 'running' || W.state === 'running' || prefs.mode === 'clock' || prefs.mode === 'life';
   try {
     if (want && !wake && 'wakeLock' in navigator && !document.hidden) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
     else if (!want && wake) { await wake.release(); wake = null; }
@@ -644,6 +664,36 @@ function renderWorld(now) {
   }
 }
 
+/* Life: a year grid plus the numbers that give it scale */
+let lifeKey = '';
+function renderLife(now) {
+  const L = life(now), key = prefs.birth + prefs.lifespan + Math.floor(now / 1000);
+  if (key === lifeKey) return; lifeKey = key;
+  const grid = $('#lifeYears');
+  if (grid.childElementCount !== prefs.lifespan) {
+    grid.textContent = '';
+    for (let i = 0; i < prefs.lifespan; i++) { const c = h('i', ''); c.title = `Age ${i}`; grid.append(c); }
+  }
+  const age = L.age, cur = Math.floor(age);
+  [...grid.children].forEach((c, i) => {
+    c.className = i < cur ? 'lived' : i === cur ? 'now' : '';
+    if (i === cur) c.style.setProperty('--p', (age % 1) * 100 + '%');
+  });
+  $('#lifeCap').textContent = `Each square is a year · ${cur} lived · ${Math.max(0, prefs.lifespan - cur - 1)} ahead`;
+  const rem = Math.max(0, L.rem), n = v => Math.floor(v).toLocaleString('en-US');
+  const stats = [
+    [n(rem / YEAR), 'Summers'], [n(rem / (29.530588 * DAY)), 'Full moons'], [n(rem / (7 * DAY)), 'Weekends'],
+    [n(rem / DAY), 'Sunrises'], [n(rem / 36e5), 'Hours'], [n(rem / 60000 * 72), 'Heartbeats'],
+  ];
+  const box = $('#lifeStats');
+  if (!box.childElementCount) stats.forEach(() => box.append(h('div', 'stat', '<b></b><span></span>')));
+  stats.forEach(([v, l], i) => { const c = box.children[i]; c.firstChild.textContent = v; c.lastChild.textContent = l + ' left'; });
+}
+$('#optBirth').value = prefs.birth;
+$('#optSpan').value = prefs.lifespan;
+$('#optBirth').addEventListener('change', e => { if (e.target.value) { prefs.birth = e.target.value; savePrefs(); lifeKey = ''; } });
+$('#optSpan').addEventListener('change', e => { prefs.lifespan = clamp(Math.round(+e.target.value || 80), 1, 130); e.target.value = prefs.lifespan; savePrefs(); lifeKey = ''; });
+
 /* ───────────── Mode / face / theme ───────────── */
 function setMode(mode) {
   prefs.mode = mode; savePrefs();
@@ -744,7 +794,7 @@ addEventListener('keydown', e => {
     if (mode === 'timer') Timer.toggle(); else if (mode === 'stopwatch') SW.toggle();
   } else if (k === 'l') { if (mode === 'stopwatch') SW.lap(); }
   else if (k === 'r') { mode === 'timer' ? Timer.reset() : mode === 'stopwatch' && SW.reset(); }
-  else if (k === '1' || k === '2' || k === '3') setMode(['timer', 'stopwatch', 'clock'][+k - 1]);
+  else if ('1234'.includes(k)) setMode(['timer', 'stopwatch', 'clock', 'life'][+k - 1]);
   else if (k === 'arrowright') stepFace(1);
   else if (k === 'arrowleft') stepFace(-1);
   else if (k === 't') stepTheme();
@@ -768,6 +818,7 @@ function tick(now) {
   else if (T.state === 'running' && prefs.mode === 'timer') title = `${fmt(Math.ceil((T.endAt - now) / 1000) * 1000).main} · Timer`;
   else if (W.state === 'running' && prefs.mode === 'stopwatch') title = `${fmt(swElapsed(now)).main} · Stopwatch`;
   else if (prefs.mode === 'clock') title = clockStr(new Date(now));
+  else if (prefs.mode === 'life') title = `${Math.max(0, Math.floor(life(now).rem / 1000)).toLocaleString('en-US')} s · Life`;
   if (document.title !== title) document.title = title;
 }
 
@@ -783,6 +834,7 @@ function frame() {
   }
   if (prefs.mode === 'stopwatch') updateLiveLap(now);
   if (prefs.mode === 'clock') renderWorld(now);
+  if (prefs.mode === 'life') renderLife(now);
   requestAnimationFrame(frame);
 }
 // Background tabs pause rAF; keep the alarm and title honest anyway.

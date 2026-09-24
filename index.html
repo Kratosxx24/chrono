@@ -25,6 +25,7 @@
       <button role="tab" data-mode="timer">Timer</button>
       <button role="tab" data-mode="stopwatch">Stopwatch</button>
       <button role="tab" data-mode="clock">Clock</button>
+      <button role="tab" data-mode="life">Life</button>
     </nav>
     <div class="tools">
       <div class="face-pill">
@@ -73,11 +74,17 @@
         <button class="chip" id="qSec">Seconds</button>
       </div>
     </div>
+
+    <div class="panel" data-for="life">
+      <div class="life-years" id="lifeYears"></div>
+      <div class="life-cap" id="lifeCap"></div>
+      <div class="life-stats" id="lifeStats"></div>
+    </div>
   </section>
 
   <footer class="hints">
     <span><kbd>Space</kbd> start / pause</span><span><kbd>L</kbd> lap</span><span><kbd>R</kbd> reset</span>
-    <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> modes</span><span><kbd>←</kbd><kbd>→</kbd> face</span>
+    <span><kbd>1</kbd>–<kbd>4</kbd> modes</span><span><kbd>←</kbd><kbd>→</kbd> face</span>
     <span><kbd>T</kbd> theme</span><span><kbd>F</kbd> fullscreen</span>
   </footer>
 </div>
@@ -99,6 +106,9 @@
   <label class="row"><span>24-hour time</span><input type="checkbox" class="switch" id="opt24"></label>
   <label class="row"><span>Show seconds</span><input type="checkbox" class="switch" id="optSec"></label>
   <div class="row col"><span>World clocks</span><div class="city-grid" id="cityGrid"></div></div>
+  <h3>Life</h3>
+  <label class="row"><span>Birthday</span><input type="date" class="field" id="optBirth"></label>
+  <label class="row"><span>Lifespan (years)</span><input type="number" class="field" id="optSpan" min="1" max="130"></label>
 </aside>
 
 <script src="app.js"></script>
