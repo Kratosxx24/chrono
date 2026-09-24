@@ -120,7 +120,7 @@ body[data-theme="paper"] .blob { mix-blend-mode: multiply; }
 /* ───────────── Stage ───────────── */
 .stage { display: flex; flex-direction: column; min-height: 0; padding: 0 16px; }
 .fit-area { flex: 1; position: relative; display: grid; place-items: center; overflow: hidden; min-height: 200px; }
-.fit { position: absolute; left: 50%; top: 50%; transform-origin: center; transition: transform .5s var(--ease); }
+.fit { position: absolute; left: 50%; top: 50%; transform-origin: center; }
 .fit.enter > * { animation: faceIn .6s var(--ease) both; }
 @keyframes faceIn { from { opacity: 0; transform: scale(.94); filter: blur(10px); } }
 body.alerting .fit > * { animation: pulse 1s ease-in-out infinite; }
@@ -242,7 +242,8 @@ body.alerting .halo-digits, body.alerting .roll-row, body.urgent .halo-digits, b
 .flip-face { display: flex; align-items: center; font-size: 150px; font-weight: 600; color: var(--card-ink); }
 .flip-row { display: flex; gap: .05em; align-items: center; }
 .card { position: relative; width: .72em; height: 1.1em; perspective: 500px; border-radius: .08em; box-shadow: 0 .12em .3em -.08em rgba(0,0,0,.5); }
-.card .half { position: absolute; left: 0; right: 0; height: 50%; overflow: hidden; backface-visibility: hidden; }
+.card .half { position: absolute; left: 0; right: 0; height: 50%; overflow: hidden; }
+.card .flap { backface-visibility: hidden; }
 .card .top { top: 0; border-radius: .08em .08em 0 0; background: linear-gradient(var(--card-top), color-mix(in srgb, var(--card-top), var(--card-bot) 50%)); }
 .card .bot { bottom: 0; border-radius: 0 0 .08em .08em; background: linear-gradient(var(--card-bot), color-mix(in srgb, var(--card-bot), #000 10%)); }
 .card .half span { position: absolute; left: 0; right: 0; height: 200%; display: flex; align-items: center; justify-content: center; line-height: 1; }

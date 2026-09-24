@@ -209,6 +209,7 @@ Faces.flip = root => {
   wrap.append(row.el, extra);
   root.append(wrap);
   return {
+    fontBase: 150,
     update(m) {
       const r = row.set(m.main);
       if (sfx.textContent !== (m.sfx || '')) sfx.textContent = m.sfx || '';
@@ -429,9 +430,17 @@ function mountFace() {
 
 function fit() {
   const el = fitEl.firstElementChild; if (!el) return;
+  // Faces with a fontBase size themselves in real pixels (3D flip halves go soft
+  // and misalign under a CSS scale); the rest are scaled as a whole.
+  const base = face && face.fontBase;
+  if (base) el.style.fontSize = base + 'px';
   const w = el.offsetWidth, hgt = el.offsetHeight;
   const aw = fitArea.clientWidth * .94, ah = fitArea.clientHeight * .92;
-  fitEl.style.transform = `translate(-50%, -50%) scale(${Math.min(aw / w, ah / hgt, 2.2)})`;
+  const k = Math.min(aw / w, ah / hgt, 2.2);
+  if (base) {
+    el.style.fontSize = Math.floor(base * k) + 'px';
+    fitEl.style.transform = 'translate(-50%, -50%)';
+  } else fitEl.style.transform = `translate(-50%, -50%) scale(${k})`;
 }
 new ResizeObserver(fit).observe(fitArea);
 
