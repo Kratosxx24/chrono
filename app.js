@@ -683,7 +683,7 @@ function renderLife(now) {
   const rem = Math.max(0, L.rem), n = v => Math.floor(v).toLocaleString('en-US');
   const stats = [
     [n(rem / YEAR), 'Summers'], [n(rem / (29.530588 * DAY)), 'Full moons'], [n(rem / (7 * DAY)), 'Weekends'],
-    [n(rem / DAY), 'Sunrises'], [n(rem / 36e5), 'Hours'], [n(rem / 60000 * 72), 'Heartbeats'],
+    [n(rem / DAY), 'Sunrises'], [n(rem / 36e5), 'Hours'], [n(rem / 1000), 'Seconds'],
   ];
   const box = $('#lifeStats');
   if (!box.childElementCount) stats.forEach(() => box.append(h('div', 'stat', '<b></b><span></span>')));

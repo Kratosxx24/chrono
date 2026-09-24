@@ -9,7 +9,7 @@ A timer, stopwatch, clock and life countdown that are nice to look at. Plain HTM
 - **Timer**: counts down, or up to a target. Set it with spinners (scroll, arrow keys or type) or one-tap presets. Add a minute while it runs. When it hits zero it plays a bell chime and keeps counting overtime (`+00:12`) until you stop it. The last 10 seconds turn red.
 - **Stopwatch**: centisecond precision and laps, each with a bar graph. The fastest lap is marked green and the slowest red.
 - **Clock**: 12 or 24 hour, seconds on or off (the colon blinks when they're off), and world clocks for up to 12 cities showing the day and time offset.
-- **Life**: seconds left until a chosen age (80 by default), counting down live. Below it are one square per year of your life (lived, current, ahead) and real-world numbers: summers, full moons, weekends, sunrises, hours and heartbeats left. Set your birthday and lifespan in Settings. Not morbid, just perspective.
+- **Life**: seconds left until a chosen age (80 by default), counting down live. Below it are one square per year of your life (lived, current, ahead) and real-world numbers: summers, full moons, weekends, sunrises, hours and seconds left. Set your birthday and lifespan in Settings. Not morbid, just perspective.
 
 ## Faces
 
