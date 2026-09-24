@@ -339,7 +339,7 @@ Faces.analog = (root, ctx) => {
     for (const [cx, n, name] of [[180, 30, 'min'], [360, 10, '1 sec']]) {
       sv('circle', { cx, cy: C, r: 50, class: 'sub' }, svg);
       for (let i = 0; i < n; i++) tickR(i, n, i % 5 ? 43 : 38, 48, 'tk', cx, C);
-      const t = sv('text', { x: cx, y: C + 26, class: 'small-lbl', style: 'font-size:9px' }, svg); t.textContent = name;
+      const t = sv('text', { x: cx, y: C + 26, class: 'small-lbl tiny' }, svg); t.textContent = name;
       const g = sv('g', {}, svg);
       sv('line', { x1: cx, y1: C + 8, x2: cx, y2: C - 42, class: 'hand acc', 'stroke-width': 3 }, g);
       sv('circle', { cx, cy: C, r: 5, class: 'cap acc' }, svg);
@@ -599,7 +599,7 @@ function renderLaps() {
   const laps = W.laps.map((t, i) => t - (i ? W.laps[i - 1] : 0));
   const max = Math.max(...laps), min = Math.min(...laps);
   const row = (n, lap, tot, cls) => {
-    const r = h('div', 'lap ' + cls, `<span class="n">LAP ${pad(n)}</span><span class="bar"><i style="width:${lap / max * 100}%"></i></span><span class="t">${fmtShort(lap)}</span><span class="tot">${fmtShort(tot)}</span>`);
+    const r = h('div', 'lap ' + cls, `<span class="n">Lap ${n}</span><span class="bar"><i style="width:${lap / max * 100}%"></i></span><span class="t">${fmtShort(lap)}</span><span class="tot">${fmtShort(tot)}</span>`);
     box.append(r); return r;
   };
   if (W.state !== 'idle') liveLap = row(laps.length + 1, 0, 0, 'live');
@@ -695,7 +695,7 @@ function renderLife(now) {
     c.className = i < cur ? 'lived' : i === cur ? 'now' : '';
     if (i === cur) c.style.setProperty('--p', (age % 1) * 100 + '%');
   });
-  $('#lifeCap').textContent = `Each square is a year · ${cur} lived · ${Math.max(0, prefs.lifespan - cur - 1)} ahead`;
+  $('#lifeCap').textContent = `Each square is one year. ${cur} lived, ${Math.max(0, prefs.lifespan - cur - 1)} ahead.`;
   const rem = Math.max(0, L.rem), n = v => Math.floor(v).toLocaleString('en-US');
   const stats = [
     [n(rem / YEAR), 'Summers'], [n(rem / (29.530588 * DAY)), 'Full moons'], [n(rem / (7 * DAY)), 'Weekends'],
@@ -860,6 +860,7 @@ const openDrawer = open => {
   if (open) { faceEdit = prefs.mode; previewMode = null; renderFaceGrid(); syncSettings(); setTimeout(() => $('#closeDrawer').focus({ preventScroll: true }), 50); }
 };
 $('#settingsBtn').addEventListener('click', () => openDrawer(true));
+$('#hintSettings').addEventListener('click', () => openDrawer(true));
 $('#closeDrawer').addEventListener('click', () => openDrawer(false));
 $('#scrim').addEventListener('click', () => openDrawer(false));
 
