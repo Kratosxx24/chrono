@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Chrono</title>
+<meta name="description" content="A beautiful timer, stopwatch and clock with six faces and six themes.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%238b7bff'/%3E%3Cstop offset='1' stop-color='%233de0d0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='24' fill='none' stroke='%23222' stroke-width='8'/%3E%3Cpath d='M32 8a24 24 0 1 1-24 24' fill='none' stroke='url(%23g)' stroke-width='8' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body data-theme="aurora">
+<div class="bg" aria-hidden="true"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><div class="grain"></div></div>
+
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="26" height="26"><circle cx="16" cy="16" r="12" fill="none" stroke="var(--track)" stroke-width="4"/><path d="M16 4a12 12 0 1 1-12 12" fill="none" stroke="url(#brandGrad)" stroke-width="4" stroke-linecap="round"/><defs><linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--accent)"/><stop offset="1" style="stop-color:var(--accent2)"/></linearGradient></defs></svg>
+      <span>Chrono</span>
+    </div>
+    <nav class="modes" role="tablist" id="modes">
+      <span class="modes-ind" id="modesInd"></span>
+      <button role="tab" data-mode="timer">Timer</button>
+      <button role="tab" data-mode="stopwatch">Stopwatch</button>
+      <button role="tab" data-mode="clock">Clock</button>
+    </nav>
+    <div class="tools">
+      <div class="face-pill">
+        <button id="facePrev" aria-label="Previous face">‹</button>
+        <span id="faceName">Halo</span>
+        <button id="faceNext" aria-label="Next face">›</button>
+      </div>
+      <button class="icon" id="settingsBtn" title="Settings (S)" aria-label="Settings">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+      </button>
+      <button class="icon" id="fsBtn" title="Fullscreen (F)" aria-label="Fullscreen">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="stage" id="stage">
+    <div class="fit-area" id="fitArea"><div class="fit" id="fit"></div></div>
+    <div class="caption" id="caption"><span id="capLabel"></span><span id="capSub"></span></div>
+  </main>
+
+  <section class="dock">
+    <div class="panel" data-for="timer">
+      <div class="setter" id="setter">
+        <div class="spins">
+          <div class="spin" data-unit="h"><button class="up" aria-label="More hours">+</button><input inputmode="numeric" maxlength="2" aria-label="Hours"><button class="down" aria-label="Fewer hours">−</button><label>hours</label></div>
+          <span class="spin-colon">:</span>
+          <div class="spin" data-unit="m"><button class="up" aria-label="More minutes">+</button><input inputmode="numeric" maxlength="2" aria-label="Minutes"><button class="down" aria-label="Fewer minutes">−</button><label>min</label></div>
+          <span class="spin-colon">:</span>
+          <div class="spin" data-unit="s"><button class="up" aria-label="More seconds">+</button><input inputmode="numeric" maxlength="2" aria-label="Seconds"><button class="down" aria-label="Fewer seconds">−</button><label>sec</label></div>
+        </div>
+        <div class="presets" id="presets"></div>
+      </div>
+      <div class="controls" id="timerControls"></div>
+    </div>
+
+    <div class="panel" data-for="stopwatch">
+      <div class="controls" id="swControls"></div>
+      <div class="laps" id="laps"></div>
+    </div>
+
+    <div class="panel" data-for="clock">
+      <div class="world" id="world"></div>
+      <div class="quick">
+        <button class="chip" id="q24">24-hour</button>
+        <button class="chip" id="qSec">Seconds</button>
+      </div>
+    </div>
+  </section>
+
+  <footer class="hints">
+    <span><kbd>Space</kbd> start / pause</span><span><kbd>L</kbd> lap</span><span><kbd>R</kbd> reset</span>
+    <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> modes</span><span><kbd>←</kbd><kbd>→</kbd> face</span>
+    <span><kbd>T</kbd> theme</span><span><kbd>F</kbd> fullscreen</span>
+  </footer>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="Settings">
+  <div class="drawer-head"><h2>Settings</h2><button class="icon" id="closeDrawer" aria-label="Close">✕</button></div>
+  <h3>Face <small id="faceFor"></small></h3>
+  <div class="face-grid" id="faceGrid"></div>
+  <h3>Theme</h3>
+  <div class="theme-grid" id="themeGrid"></div>
+  <h3>Timer</h3>
+  <div class="row"><span>Direction</span>
+    <div class="seg-ctl" id="dirCtl"><button data-dir="down">Count down</button><button data-dir="up">Count up</button></div></div>
+  <label class="row"><span>Chime when done</span><input type="checkbox" class="switch" id="optSound"></label>
+  <div class="row"><span>Volume</span><input type="range" id="optVol" min="0" max="1" step="0.05"></div>
+  <div class="row"><span></span><button class="chip" id="testSound">Play chime</button></div>
+  <h3>Clock</h3>
+  <label class="row"><span>24-hour time</span><input type="checkbox" class="switch" id="opt24"></label>
+  <label class="row"><span>Show seconds</span><input type="checkbox" class="switch" id="optSec"></label>
+  <div class="row col"><span>World clocks</span><div class="city-grid" id="cityGrid"></div></div>
+</aside>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,792 @@
+(() => {
+'use strict';
+
+/* ───────────── Helpers ───────────── */
+const $ = (q, r = document) => r.querySelector(q);
+const $$ = (q, r = document) => [...r.querySelectorAll(q)];
+const h = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const NS = 'http://www.w3.org/2000/svg';
+const sv = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.append(e); return e; };
+const pad = (n, w = 2) => String(Math.floor(n)).padStart(w, '0');
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('chrono:' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('chrono:' + k, JSON.stringify(v)); } catch {} },
+};
+
+/* ───────────── Config ───────────── */
+const FACES = ['halo', 'flip', 'segment', 'nixie', 'analog', 'roll'];
+const FACE_NAMES = { halo: 'Halo', flip: 'Flip', segment: 'Segment', nixie: 'Nixie', analog: 'Analog', roll: 'Roll' };
+const THEMES = [
+  ['aurora', 'Aurora', '#6c4dff', '#00c2b8'], ['ember', 'Ember', '#ff3d1f', '#ffc34d'],
+  ['glacier', 'Glacier', '#1f6fff', '#b9f3ff'], ['verdant', 'Verdant', '#00b36b', '#d4ff5c'],
+  ['mono', 'Mono', '#1a1a1a', '#bdbdbd'], ['paper', 'Paper', '#6b7248', '#e9e3d4'],
+];
+const CITIES = [
+  ['Los Angeles', 'America/Los_Angeles'], ['Chicago', 'America/Chicago'], ['New York', 'America/New_York'],
+  ['São Paulo', 'America/Sao_Paulo'], ['London', 'Europe/London'], ['Paris', 'Europe/Paris'],
+  ['Dubai', 'Asia/Dubai'], ['Mumbai', 'Asia/Kolkata'], ['Singapore', 'Asia/Singapore'],
+  ['Tokyo', 'Asia/Tokyo'], ['Sydney', 'Australia/Sydney'], ['Honolulu', 'Pacific/Honolulu'],
+];
+const PRESETS = [60, 180, 300, 600, 900, 1500, 1800, 2700, 3600];
+
+const prefs = Object.assign({
+  mode: 'timer', faces: { timer: 'halo', stopwatch: 'roll', clock: 'flip' }, theme: 'aurora',
+  h24: false, seconds: true, dir: 'down', sound: true, volume: .7,
+  cities: ['America/New_York', 'Europe/London', 'Asia/Tokyo', 'Australia/Sydney'],
+}, store.get('prefs', {}));
+const savePrefs = () => store.set('prefs', prefs);
+
+const T = Object.assign({ duration: 300000, state: 'idle', endAt: 0, remaining: 0, doneAt: 0 }, store.get('timer', {}));
+const W = Object.assign({ state: 'idle', startAt: 0, acc: 0, laps: [] }, store.get('sw', {}));
+const saveT = () => store.set('timer', T);
+const saveW = () => store.set('sw', W);
+
+/* ───────────── Formatting ───────────── */
+function fmt(ms, withCs) {
+  ms = Math.max(0, ms);
+  const t = Math.floor(ms / 1000), hr = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60;
+  return { main: hr > 0 ? `${hr}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`, frac: withCs ? pad(ms % 1000 / 10) : '' };
+}
+const fmtShort = ms => { const f = fmt(ms, true); return `${f.main}.${f.frac}`; };
+const clockStr = (d, secs = false) => {
+  const H = d.getHours();
+  const hh = prefs.h24 ? pad(H) : String(H % 12 || 12);
+  return `${hh}:${pad(d.getMinutes())}${secs ? ':' + pad(d.getSeconds()) : ''}${prefs.h24 ? '' : ' ' + (H < 12 ? 'AM' : 'PM')}`;
+};
+
+/* ───────────── Model ───────────── */
+function swElapsed(now) { return W.acc + (W.state === 'running' ? now - W.startAt : 0); }
+function timerRemaining(now) {
+  return T.state === 'running' ? Math.max(0, T.endAt - now) : T.state === 'paused' ? T.remaining : T.state === 'done' ? 0 : T.duration;
+}
+
+function model(now) {
+  const mode = prefs.mode;
+  if (mode === 'timer') {
+    const rem = timerRemaining(now), dur = T.duration || 1;
+    if (T.state === 'done') {
+      const f = fmt(now - T.doneAt);
+      return { mode, main: '+' + f.main, frac: '', progress: prefs.dir === 'down' ? 0 : 1, remFrac: 0, label: "Time's up", sub: 'Overtime', total: now - T.doneAt };
+    }
+    const shown = prefs.dir === 'down' ? Math.ceil(rem / 1000) * 1000 : Math.floor((dur - rem) / 1000) * 1000;
+    const labels = { idle: prefs.dir === 'down' ? 'Ready' : 'Count up', running: prefs.dir === 'down' ? 'Remaining' : 'Elapsed', paused: 'Paused' };
+    const ends = new Date(now + rem);
+    return {
+      mode, main: fmt(shown).main, frac: '', remFrac: rem / dur,
+      progress: prefs.dir === 'down' ? rem / dur : 1 - rem / dur,
+      label: labels[T.state], sub: T.state === 'running' ? 'Ends ' + clockStr(ends) : prefs.dir === 'up' ? 'Target ' + fmt(dur).main : fmt(dur).main + ' total',
+    };
+  }
+  if (mode === 'stopwatch') {
+    const ms = swElapsed(now), f = fmt(ms, true);
+    const lastTotal = W.laps.length ? W.laps[W.laps.length - 1] : 0;
+    return {
+      mode, main: f.main, frac: f.frac, total: ms, progress: (ms % 60000) / 60000,
+      label: W.state === 'idle' ? 'Stopwatch' : W.state === 'paused' ? 'Paused' : `Lap ${W.laps.length + 1}`,
+      sub: W.laps.length ? fmtShort(ms - lastTotal) : '',
+    };
+  }
+  const d = new Date(now), H = d.getHours(), M = d.getMinutes(), S = d.getSeconds(), ms = d.getMilliseconds();
+  const hh = prefs.h24 ? pad(H) : String(H % 12 || 12);
+  return {
+    mode, main: `${hh}:${pad(M)}${prefs.seconds ? ':' + pad(S) : ''}`, frac: '',
+    sfx: prefs.h24 ? '' : H < 12 ? 'AM' : 'PM', progress: (S + ms / 1000) / 60,
+    blink: !prefs.seconds && ms >= 500, date: d, H, M, S, ms,
+    label: d.toLocaleDateString(undefined, { weekday: 'long' }),
+    sub: d.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }),
+  };
+}
+
+/* ───────────── Glyph rows (shared by faces) ───────────── */
+// Rebuilds only when the digit/separator pattern changes, and only touches digits that changed.
+function glyphRow(cls, makeDigit, setDigit, makeSep) {
+  const el = h('div', cls);
+  let pattern = null, nodes = [];
+  return {
+    el,
+    set(str) {
+      const pat = str.replace(/\d/g, 'd');
+      let rebuilt = false;
+      if (pat !== pattern) {
+        el.textContent = ''; pattern = pat; rebuilt = true;
+        nodes = [...str].map(c => {
+          const n = /\d/.test(c) ? makeDigit() : { el: makeSep(c), sep: true };
+          el.append(n.el); return n;
+        });
+      }
+      [...str].forEach((c, i) => {
+        const n = nodes[i];
+        if (!n.sep && n.v !== c) { setDigit(n, c, n.v); n.v = c; }
+      });
+      return rebuilt;
+    },
+  };
+}
+const textSep = cls => c => h('span', cls + ' sep' + (c === ':' ? ' colon' : c === '+' ? ' plus' : ''), c);
+const textDigit = () => ({ el: h('span', 'g') });
+const setText = (d, v) => { d.el.textContent = v; };
+
+/* ───────────── Faces ───────────── */
+const Faces = {};
+
+Faces.halo = root => {
+  const C = 280, R = 236, CIRC = 2 * Math.PI * R;
+  const wrap = h('div', 'halo');
+  const svg = sv('svg', { viewBox: '0 0 560 560', class: 'halo-svg' }, wrap);
+  const defs = sv('defs', {}, svg);
+  const lg = sv('linearGradient', { id: 'haloGrad', x1: '0', y1: '0', x2: '1', y2: '1' }, defs);
+  sv('stop', { offset: '0', style: 'stop-color:var(--accent)' }, lg);
+  sv('stop', { offset: '1', style: 'stop-color:var(--accent2)' }, lg);
+  const fl = sv('filter', { id: 'haloGlow', x: '-50%', y: '-50%', width: '200%', height: '200%' }, defs);
+  sv('feGaussianBlur', { stdDeviation: '8', result: 'b' }, fl);
+  const mg = sv('feMerge', {}, fl); sv('feMergeNode', { in: 'b' }, mg); sv('feMergeNode', { in: 'SourceGraphic' }, mg);
+  const ticks = [];
+  for (let i = 0; i < 60; i++) {
+    const a = i / 60 * Math.PI * 2 - Math.PI / 2, major = i % 5 === 0, r1 = major ? 258 : 263, r2 = 272;
+    ticks.push(sv('line', { x1: C + r1 * Math.cos(a), y1: C + r1 * Math.sin(a), x2: C + r2 * Math.cos(a), y2: C + r2 * Math.sin(a), class: 'tick' + (major ? ' major' : '') }, svg));
+  }
+  sv('circle', { cx: C, cy: C, r: R, fill: 'none', stroke: 'var(--track)', 'stroke-width': 10 }, svg);
+  sv('circle', { cx: C, cy: C, r: R - 26, fill: 'none', stroke: 'var(--track)', 'stroke-width': 1, 'stroke-dasharray': '2 8' }, svg);
+  const prog = sv('circle', { cx: C, cy: C, r: R, fill: 'none', stroke: 'url(#haloGrad)', 'stroke-width': 10, 'stroke-linecap': 'round',
+    'stroke-dasharray': CIRC, transform: `rotate(-90 ${C} ${C})`, filter: 'url(#haloGlow)', class: 'prog' }, svg);
+  const head = sv('circle', { r: 8, fill: 'var(--head)', filter: 'url(#haloGlow)' }, svg);
+
+  const center = h('div', 'halo-center');
+  const label = h('div', 'halo-label'), sub = h('div', 'halo-sub');
+  const digits = h('div', 'halo-digits');
+  const row = glyphRow('halo-main', textDigit, setText, textSep(''));
+  row.el.style.display = 'flex';
+  const frac = glyphRow('frac', textDigit, setText, textSep(''));
+  const sfx = h('span', 'sfx');
+  digits.append(row.el, frac.el, sfx);
+  center.append(label, digits, sub);
+  wrap.append(center);
+  root.append(wrap);
+
+  let lit = -1;
+  return {
+    ownCaption: true,
+    update(m) {
+      if (row.set(m.main) | frac.set(m.frac)) {
+        const em = [...m.main].reduce((s, c) => s + (/\d/.test(c) ? .6 : c === '+' ? .55 : .3), 0) + (m.frac ? .5 : 0) + (m.sfx ? .35 : 0);
+        digits.style.fontSize = Math.min(150, 390 / em) + 'px';
+      }
+      frac.el.style.display = m.frac ? '' : 'none';
+      if (sfx.textContent !== (m.sfx || '')) sfx.textContent = m.sfx || '';
+      if (label.textContent !== m.label) label.textContent = m.label;
+      if (sub.textContent !== m.sub) sub.textContent = m.sub;
+      const p = clamp(m.progress, 0, 1);
+      prog.setAttribute('stroke-dashoffset', CIRC * (1 - p));
+      prog.style.opacity = p < .002 ? 0 : 1;
+      const a = p * Math.PI * 2 - Math.PI / 2;
+      head.setAttribute('cx', C + R * Math.cos(a)); head.setAttribute('cy', C + R * Math.sin(a));
+      head.style.opacity = p < .002 ? 0 : 1;
+      const n = Math.round(p * 60);
+      if (n !== lit) { lit = n; ticks.forEach((t, i) => t.classList.toggle('lit', i < n)); }
+    },
+  };
+};
+
+Faces.flip = root => {
+  const wrap = h('div', 'flip-face');
+  const row = glyphRow('flip-row', () => {
+    const el = h('div', 'card', '<div class="half top"><span></span></div><div class="half bot"><span></span></div>');
+    return { el, top: el.children[0].firstChild, bot: el.children[1].firstChild };
+  }, (d, v, prev) => {
+    if (d.flaps) { d.flaps.forEach(f => f.remove()); d.flaps = null; d.bot.textContent = prev; }
+    if (prev === undefined || reduceMotion || document.hidden) { d.top.textContent = d.bot.textContent = v; return; }
+    d.top.textContent = v;
+    const ft = h('div', 'half top flap', '<span></span>'); ft.firstChild.textContent = prev;
+    const fb = h('div', 'half bot flap', '<span></span>'); fb.firstChild.textContent = v;
+    d.el.append(ft, fb); d.flaps = [ft, fb];
+    fb.addEventListener('animationend', () => { d.bot.textContent = v; ft.remove(); fb.remove(); d.flaps = null; }, { once: true });
+  }, c => h('div', 'flip-sep' + (c === ':' ? ' colon' : ''), c === ':' ? '<i></i><i></i>' : `<b>${c}</b>`));
+  const extra = h('div', 'flip-extra');
+  const sfx = h('div', 'sfx'), frac = h('div', 'frac');
+  extra.append(sfx, frac);
+  wrap.append(row.el, extra);
+  root.append(wrap);
+  return {
+    update(m) {
+      const r = row.set(m.main);
+      if (sfx.textContent !== (m.sfx || '')) sfx.textContent = m.sfx || '';
+      frac.textContent = m.frac ? '.' + m.frac : '';
+      return r;
+    },
+  };
+};
+
+const SEGS = (() => {
+  const t = 10, g = 2;
+  const H = (x1, x2, y) => `${x1},${y} ${x1 + t / 2},${y - t / 2} ${x2 - t / 2},${y - t / 2} ${x2},${y} ${x2 - t / 2},${y + t / 2} ${x1 + t / 2},${y + t / 2}`;
+  const V = (x, y1, y2) => `${x},${y1} ${x + t / 2},${y1 + t / 2} ${x + t / 2},${y2 - t / 2} ${x},${y2} ${x - t / 2},${y2 - t / 2} ${x - t / 2},${y1 + t / 2}`;
+  return { a: H(5 + g, 55 - g, 5), b: V(55, 5 + g, 50 - g), c: V(55, 50 + g, 95 - g), d: H(5 + g, 55 - g, 95), e: V(5, 50 + g, 95 - g), f: V(5, 5 + g, 50 - g), g: H(5 + g, 55 - g, 50) };
+})();
+const SEGMAP = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
+
+Faces.segment = (root, ctx) => {
+  const wrap = h('div', 'seg-face');
+  wrap.append(h('div', 'seg-tag', 'CHRONO · ' + ctx.mode.toUpperCase()));
+  const mkDigit = () => {
+    const el = sv('svg', { viewBox: '0 0 60 100', class: 'seg-digit' }), segs = {};
+    for (const k in SEGS) segs[k] = sv('polygon', { points: SEGS[k], class: 'seg' }, el);
+    return { el, segs };
+  };
+  const setDigit = (d, v) => { const on = SEGMAP[v]; for (const k in d.segs) d.segs[k].classList.toggle('on', on.includes(k)); };
+  const mkSep = c => {
+    const el = sv('svg', { viewBox: '0 0 20 100', class: 'seg-sepsvg' + (c === ':' ? ' colon' : '') });
+    if (c === ':') { sv('rect', { x: 4, y: 26, width: 11, height: 11, class: 'seg on' }, el); sv('rect', { x: 4, y: 64, width: 11, height: 11, class: 'seg on' }, el); }
+    else if (c === '.') sv('rect', { x: 4, y: 86, width: 11, height: 11, class: 'seg on' }, el);
+    else { sv('rect', { x: -6, y: 45, width: 30, height: 10, class: 'seg on' }, el); if (c === '+') sv('rect', { x: 4, y: 35, width: 10, height: 30, class: 'seg on' }, el); }
+    return el;
+  };
+  const row = glyphRow('seg-row', mkDigit, setDigit, mkSep);
+  const side = h('div', 'seg-side');
+  const sfx = h('div', 'sfx');
+  const frac = glyphRow('seg-row small', mkDigit, setDigit, mkSep);
+  side.append(sfx, frac.el);
+  wrap.append(row.el, side);
+  root.append(wrap);
+  return {
+    update(m) {
+      const r = row.set(m.main) | frac.set(m.frac);
+      if (sfx.textContent !== (m.sfx || '')) sfx.textContent = m.sfx || '';
+      side.style.display = m.frac || m.sfx ? '' : 'none';
+      return r;
+    },
+  };
+};
+
+Faces.nixie = root => {
+  const wrap = h('div', 'nixie-face');
+  const mkTube = () => {
+    const el = h('div', 'tube'), digs = {};
+    for (const n of [1, 0, 2, 9, 3, 8, 4, 7, 5, 6]) { const c = h('span', 'cath', String(n)); el.append(c); digs[n] = c; }
+    el.append(h('i', 'mesh'), h('i', 'shine'));
+    return { el, digs };
+  };
+  const setTube = (d, v, prev) => { if (prev !== undefined) d.digs[prev].classList.remove('lit'); d.digs[v].classList.add('lit'); };
+  const mkSep = c => h('div', 'nixie-sep' + (c === ':' ? ' colon' : ''), c === ':' ? '<i></i><i></i>' : c === '.' ? '<i style="margin-top:auto;margin-bottom:12px"></i>' : `<b>${c}</b>`);
+  const row = glyphRow('nixie-row', mkTube, setTube, mkSep);
+  const side = h('div', 'nixie-side'), sfx = h('div', 'sfx');
+  const frac = glyphRow('nixie-row small', mkTube, setTube, mkSep);
+  side.append(sfx, frac.el);
+  wrap.append(row.el, side);
+  root.append(wrap);
+  return {
+    update(m) {
+      const r = row.set(m.main) | frac.set(m.frac);
+      if (sfx.textContent !== (m.sfx || '')) sfx.textContent = m.sfx || '';
+      side.style.display = m.frac || m.sfx ? '' : 'none';
+      return r;
+    },
+  };
+};
+
+Faces.analog = (root, ctx) => {
+  const C = 270, svg = sv('svg', { viewBox: '0 0 540 540', class: 'analog' });
+  const defs = sv('defs', {}, svg);
+  const rg = sv('linearGradient', { id: 'wedgeGrad', x1: '0', y1: '0', x2: '1', y2: '1' }, defs);
+  sv('stop', { offset: '0', style: 'stop-color:var(--accent)' }, rg);
+  sv('stop', { offset: '1', style: 'stop-color:var(--accent2)' }, rg);
+  const sh = sv('filter', { id: 'handShadow', x: '-50%', y: '-50%', width: '200%', height: '200%' }, defs);
+  sv('feDropShadow', { dx: 0, dy: 3, stdDeviation: 4, 'flood-opacity': .35 }, sh);
+  sv('circle', { cx: C, cy: C, r: 258, class: 'rim' }, svg);
+  const tickR = (i, n, r1, r2, cls, cx = C, cy = C) => {
+    const a = i / n * Math.PI * 2 - Math.PI / 2;
+    sv('line', { x1: cx + r1 * Math.cos(a), y1: cy + r1 * Math.sin(a), x2: cx + r2 * Math.cos(a), y2: cy + r2 * Math.sin(a), class: cls }, svg);
+  };
+  const mode = ctx.mode;
+  let wedge;
+  if (mode === 'timer') wedge = sv('path', { fill: 'url(#wedgeGrad)', opacity: .9 }, svg);
+  for (let i = 0; i < 60; i++) tickR(i, 60, i % 5 ? 238 : 226, 246, 'tk' + (i % 5 ? '' : ' major'));
+  if (mode === 'clock') {
+    for (let i = 1; i <= 12; i++) {
+      const a = i / 12 * Math.PI * 2 - Math.PI / 2;
+      const t = sv('text', { x: C + 196 * Math.cos(a), y: C + 196 * Math.sin(a), class: 'num' }, svg); t.textContent = i;
+    }
+    sv('rect', { x: 330, y: 256, width: 70, height: 28, rx: 6, class: 'datebox' }, svg);
+  }
+  const lbl = sv('text', { x: C, y: mode === 'clock' ? 180 : 190, class: 'small-lbl' }, svg);
+  const rbox = mode === 'clock' ? null : sv('rect', { x: C - 90, y: 350, width: 180, height: 44, rx: 22, class: 'readbox' }, svg);
+  const readout = sv('text', { x: C, y: 384, class: 'readout' }, svg);
+  const date = mode === 'clock' ? sv('text', { x: 365, y: 270, class: 'datetxt' }, svg) : null;
+  // Chronograph subdials for stopwatch.
+  const subs = [];
+  if (mode === 'stopwatch') {
+    for (const [cx, n, name] of [[180, 30, 'min'], [360, 10, '1 sec']]) {
+      sv('circle', { cx, cy: C, r: 50, class: 'sub' }, svg);
+      for (let i = 0; i < n; i++) tickR(i, n, i % 5 ? 43 : 38, 48, 'tk', cx, C);
+      const t = sv('text', { x: cx, y: C + 26, class: 'small-lbl', style: 'font-size:9px' }, svg); t.textContent = name;
+      const g = sv('g', {}, svg);
+      sv('line', { x1: cx, y1: C + 8, x2: cx, y2: C - 42, class: 'hand acc', 'stroke-width': 3 }, g);
+      sv('circle', { cx, cy: C, r: 5, class: 'cap acc' }, svg);
+      subs.push({ g, cx });
+    }
+  }
+  const hand = (len, w, tail, cls) => {
+    const g = sv('g', { filter: 'url(#handShadow)' }, svg);
+    sv('line', { x1: C, y1: C + tail, x2: C, y2: C - len, class: 'hand ' + cls, 'stroke-width': w }, g);
+    return g;
+  };
+  const hh = mode === 'clock' ? hand(120, 11, 16, '') : null;
+  const mh = mode === 'clock' ? hand(185, 7, 20, '') : null;
+  const secH = hand(mode === 'timer' ? 226 : 214, mode === 'timer' ? 4 : 2.5, mode === 'timer' ? 0 : 42, 'acc');
+  sv('circle', { cx: C, cy: C, r: 10, class: 'cap' }, svg);
+  sv('circle', { cx: C, cy: C, r: 4.5, class: 'cap acc' }, svg);
+  const box = h('div', 'analog-wrap'); box.append(svg); root.append(box);
+  const rot = (g, deg, cx = C, cy = C) => g.setAttribute('transform', `rotate(${deg} ${cx} ${cy})`);
+
+  return {
+    ownCaption: mode !== 'clock',
+    update(m) {
+      if (lbl.textContent !== m.label) lbl.textContent = m.label;
+      if (mode === 'clock') {
+        const s = m.S + m.ms / 1000, mi = m.M + s / 60, hr = (m.H % 12) + mi / 60;
+        rot(hh, hr * 30); rot(mh, mi * 6); rot(secH, s * 6);
+        readout.textContent = '';
+        const dt = m.date.toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase() + ' ' + m.date.getDate();
+        if (date.textContent !== dt) date.textContent = dt;
+      } else if (mode === 'timer') {
+        const f = clamp(m.remFrac, 0, 1), a = f * Math.PI * 2, r = 222;
+        const x = C + r * Math.sin(a), y = C - r * Math.cos(a);
+        wedge.setAttribute('d', f >= .9999 ? `M${C},${C - r}A${r},${r} 0 1 1 ${C - .01},${C - r}Z` : f <= 0 ? '' : `M${C},${C}L${C},${C - r}A${r},${r} 0 ${f > .5 ? 1 : 0} 1 ${x},${y}Z`);
+        rot(secH, f * 360);
+        readout.textContent = m.main;
+      } else {
+        const ms = m.total;
+        rot(secH, (ms % 60000) / 60000 * 360);
+        rot(subs[0].g, (ms % 1800000) / 1800000 * 360, subs[0].cx);
+        rot(subs[1].g, (ms % 1000) / 1000 * 360, subs[1].cx);
+        readout.textContent = m.main + '.' + m.frac;
+      }
+    },
+  };
+};
+
+Faces.roll = root => {
+  const wrap = h('div', 'roll-face');
+  const mkRoll = () => {
+    const el = h('div', 'roll'), strip = h('div', 'strip');
+    for (let i = 0; i <= 10; i++) strip.append(h('span', '', String(i % 10)));
+    el.append(strip);
+    const d = { el, strip, idx: 0 };
+    d.go = (i, anim) => {
+      strip.style.transition = anim ? '' : 'none';
+      strip.style.transform = `translateY(${-i}em)`;
+      d.idx = i;
+      if (!anim) void strip.offsetHeight;
+    };
+    strip.addEventListener('transitionend', () => { if (d.idx === 10) d.go(0, false); });
+    return d;
+  };
+  const setRoll = (d, v, prev) => {
+    const n = +v;
+    if (prev === undefined || reduceMotion || document.hidden) return d.go(n, false);
+    const p = +prev;
+    if (p === 9 && n === 0) d.go(10, true);
+    else if (p === 0 && n === 9) { d.go(10, false); d.go(9, true); }
+    else d.go(n, true);
+  };
+  const row = glyphRow('roll-row', mkRoll, setRoll, textSep(''));
+  const frac = glyphRow('frac-wrap', mkRoll, (d, v) => d.go(+v, false), textSep(''));
+  const sfx = h('span', 'sfx');
+  row.el.append(frac.el, sfx);
+  const bar = h('div', 'roll-bar', '<i></i>');
+  wrap.append(row.el, bar);
+  root.append(wrap);
+  return {
+    update(m) {
+      // frac + sfx live inside row.el; re-append after a rebuild.
+      const r = row.set(m.main);
+      if (r) row.el.append(frac.el, sfx);
+      frac.set(m.frac);
+      if (sfx.textContent !== (m.sfx || '')) sfx.textContent = m.sfx || '';
+      bar.firstChild.style.transform = `scaleX(${clamp(m.progress, 0, 1)})`;
+      return r;
+    },
+  };
+};
+
+/* ───────────── Stage ───────────── */
+const fitEl = $('#fit'), fitArea = $('#fitArea'), caption = $('#caption'), capLabel = $('#capLabel'), capSub = $('#capSub');
+let face = null;
+
+function mountFace() {
+  fitEl.textContent = '';
+  const id = prefs.faces[prefs.mode];
+  face = Faces[id](fitEl, { mode: prefs.mode });
+  $('#faceName').textContent = FACE_NAMES[id];
+  caption.classList.toggle('hidden', !!face.ownCaption);
+  fitEl.classList.remove('enter'); void fitEl.offsetWidth; fitEl.classList.add('enter');
+  face.update(model(Date.now()));
+  fit();
+  $$('.face-opt').forEach(b => b.classList.toggle('active', b.dataset.face === id));
+  $('#faceFor').textContent = '· ' + prefs.mode;
+}
+
+function fit() {
+  const el = fitEl.firstElementChild; if (!el) return;
+  const w = el.offsetWidth, hgt = el.offsetHeight;
+  const aw = fitArea.clientWidth * .94, ah = fitArea.clientHeight * .92;
+  fitEl.style.transform = `translate(-50%, -50%) scale(${Math.min(aw / w, ah / hgt, 2.2)})`;
+}
+new ResizeObserver(fit).observe(fitArea);
+
+/* ───────────── Audio ───────────── */
+let actx;
+function audio() {
+  if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; } }
+  if (actx.state === 'suspended') actx.resume();
+  return actx;
+}
+function bell(t0, f, vol) {
+  const a = actx, out = a.createGain();
+  out.gain.value = vol; out.connect(a.destination);
+  for (const [r, amp, dur] of [[1, 1, 2.4], [2, .5, 1.6], [2.76, .35, 1.1], [5.4, .18, .6], [8.9, .08, .35]]) {
+    const o = a.createOscillator(), g = a.createGain();
+    o.type = 'sine'; o.frequency.value = f * r;
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(amp, t0 + .006); g.gain.exponentialRampToValueAtTime(.0001, t0 + dur);
+    o.connect(g).connect(out); o.start(t0); o.stop(t0 + dur + .05);
+  }
+}
+function chime() {
+  if (!prefs.sound) return;
+  const a = audio(); if (!a) return;
+  const t = a.currentTime + .05, v = prefs.volume * .22;
+  [880, 1108.73, 1318.51, 1760].forEach((f, i) => bell(t + i * .22, f, v * (i === 3 ? 1.2 : 1)));
+}
+let chimeTimer = null, chimeCount = 0;
+function startAlarm() {
+  document.body.classList.add('alerting');
+  chime(); chimeCount = 1;
+  clearInterval(chimeTimer);
+  chimeTimer = setInterval(() => { if (T.state !== 'done' || ++chimeCount > 6) return clearInterval(chimeTimer); chime(); }, 4000);
+}
+function stopAlarm() { clearInterval(chimeTimer); document.body.classList.remove('alerting'); }
+
+/* ───────────── Wake lock ───────────── */
+let wake = null;
+async function syncWake() {
+  const want = T.state === 'running' || W.state === 'running' || prefs.mode === 'clock';
+  try {
+    if (want && !wake && 'wakeLock' in navigator && !document.hidden) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
+    else if (!want && wake) { await wake.release(); wake = null; }
+  } catch {}
+}
+
+/* ───────────── Timer actions ───────────── */
+const Timer = {
+  start() { if (!T.duration) return; audio(); T.state = 'running'; T.endAt = Date.now() + T.duration; this.after(); },
+  pause() { T.remaining = Math.max(0, T.endAt - Date.now()); T.state = 'paused'; this.after(); },
+  resume() { T.endAt = Date.now() + T.remaining; T.state = 'running'; this.after(); },
+  reset() { stopAlarm(); T.state = 'idle'; this.after(); },
+  restart() { stopAlarm(); this.start(); },
+  add() {
+    if (T.state === 'running') { T.endAt += 60000; T.duration += 60000; }
+    else if (T.state === 'paused') { T.remaining += 60000; T.duration += 60000; }
+    else if (T.state === 'done') { stopAlarm(); T.duration = 60000; T.state = 'running'; T.endAt = Date.now() + 60000; }
+    this.after();
+  },
+  toggle() { ({ idle: () => this.start(), running: () => this.pause(), paused: () => this.resume(), done: () => this.reset() })[T.state](); },
+  after() { saveT(); renderTimerUI(); syncWake(); },
+};
+const SW = {
+  start() { W.state = 'running'; W.startAt = Date.now(); this.after(); },
+  pause() { W.acc = swElapsed(Date.now()); W.state = 'paused'; this.after(); },
+  reset() { W.state = 'idle'; W.acc = 0; W.laps = []; this.after(); },
+  lap() { if (W.state !== 'running') return; W.laps.push(swElapsed(Date.now())); this.after(); },
+  toggle() { W.state === 'running' ? this.pause() : this.start(); },
+  after() { saveW(); renderSwUI(); syncWake(); },
+};
+
+/* ───────────── Controls UI ───────────── */
+const ICONS = {
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L8.5 4.64A1 1 0 0 0 7 5.5z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>',
+  reset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg>',
+  flag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 21V4M6 4h11l-2 4 2 4H6"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
+};
+function setControls(el, key, list) {
+  if (el.dataset.key === key) return;
+  el.dataset.key = key; el.textContent = '';
+  for (const [label, icon, fn, cls] of list) {
+    const b = h('button', 'btn' + (cls ? ' ' + cls : ''), (ICONS[icon] || '') + `<span>${label}</span>`);
+    b.addEventListener('click', fn); el.append(b);
+  }
+}
+
+function renderTimerUI() {
+  const c = $('#timerControls');
+  const L = {
+    idle: [['Start', 'play', () => Timer.start(), 'primary']],
+    running: [['Reset', 'reset', () => Timer.reset()], ['Pause', 'pause', () => Timer.pause(), 'primary'], ['1 min', 'plus', () => Timer.add()]],
+    paused: [['Reset', 'reset', () => Timer.reset()], ['Resume', 'play', () => Timer.resume(), 'primary'], ['1 min', 'plus', () => Timer.add()]],
+    done: [['Restart', 'reset', () => Timer.restart()], ['Stop', 'stop', () => Timer.reset(), 'primary'], ['1 min', 'plus', () => Timer.add()]],
+  };
+  setControls(c, T.state, L[T.state]);
+  $('#setter').classList.toggle('hide', T.state !== 'idle');
+  const t = Math.round(T.duration / 1000);
+  const vals = { h: Math.floor(t / 3600), m: Math.floor(t % 3600 / 60), s: t % 60 };
+  $$('.spin').forEach(sp => { const i = $('input', sp); if (document.activeElement !== i) i.value = pad(vals[sp.dataset.unit]); });
+  $$('#presets .chip').forEach(b => b.classList.toggle('active', +b.dataset.s * 1000 === T.duration));
+  const st = $('#timerControls .btn.primary'); if (st && T.state === 'idle') st.disabled = !T.duration;
+}
+
+function renderSwUI() {
+  const L = {
+    idle: [['Start', 'play', () => SW.start(), 'primary']],
+    running: [['Lap', 'flag', () => SW.lap()], ['Pause', 'pause', () => SW.pause(), 'primary']],
+    paused: [['Reset', 'reset', () => SW.reset()], ['Resume', 'play', () => SW.start(), 'primary']],
+  };
+  setControls($('#swControls'), W.state, L[W.state]);
+  renderLaps();
+}
+
+let liveLap = null;
+function renderLaps() {
+  const box = $('#laps'); box.textContent = ''; liveLap = null;
+  if (!W.laps.length) return;
+  const laps = W.laps.map((t, i) => t - (i ? W.laps[i - 1] : 0));
+  const max = Math.max(...laps), min = Math.min(...laps);
+  const row = (n, lap, tot, cls) => {
+    const r = h('div', 'lap ' + cls, `<span class="n">LAP ${pad(n)}</span><span class="bar"><i style="width:${lap / max * 100}%"></i></span><span class="t">${fmtShort(lap)}</span><span class="tot">${fmtShort(tot)}</span>`);
+    box.append(r); return r;
+  };
+  if (W.state !== 'idle') liveLap = row(laps.length + 1, 0, 0, 'live');
+  for (let i = laps.length - 1; i >= 0; i--) {
+    const cls = laps.length > 1 && laps[i] === min ? 'best' : laps.length > 1 && laps[i] === max ? 'worst' : '';
+    row(i + 1, laps[i], W.laps[i], cls);
+  }
+  liveLap && (liveLap.maxLap = max);
+}
+function updateLiveLap(now) {
+  if (!liveLap) return;
+  const tot = swElapsed(now), lap = tot - W.laps[W.laps.length - 1];
+  liveLap.querySelector('.t').textContent = fmtShort(lap);
+  liveLap.querySelector('.tot').textContent = fmtShort(tot);
+  liveLap.querySelector('.bar i').style.width = Math.min(100, lap / liveLap.maxLap * 100) + '%';
+}
+
+/* Timer setter: spinners + presets */
+function setDurationFromSpins() {
+  const v = u => +($(`.spin[data-unit="${u}"] input`).value || 0);
+  T.duration = (clamp(v('h'), 0, 99) * 3600 + clamp(v('m'), 0, 59) * 60 + clamp(v('s'), 0, 59)) * 1000;
+  Timer.after();
+}
+$$('.spin').forEach(sp => {
+  const unit = sp.dataset.unit, step = { h: 3600, m: 60, s: 1 }[unit], max = unit === 'h' ? 99 : 59;
+  const input = $('input', sp);
+  const bump = d => {
+    const cur = +input.value || 0;
+    input.value = pad((cur + d + max + 1) % (max + 1));
+    setDurationFromSpins();
+  };
+  let hold;
+  const press = d => { bump(d); hold = setTimeout(function rep() { bump(d); hold = setTimeout(rep, 70); }, 400); };
+  const release = () => clearTimeout(hold);
+  for (const [cls, d] of [['.up', 1], ['.down', -1]]) {
+    const b = $(cls, sp);
+    b.addEventListener('pointerdown', e => { e.preventDefault(); press(d); });
+    b.addEventListener('pointerup', release); b.addEventListener('pointerleave', release);
+  }
+  sp.addEventListener('wheel', e => { e.preventDefault(); bump(e.deltaY < 0 ? 1 : -1); }, { passive: false });
+  input.addEventListener('input', () => { input.value = input.value.replace(/\D/g, '').slice(0, 2); });
+  input.addEventListener('change', setDurationFromSpins);
+  input.addEventListener('keydown', e => {
+    if (e.key === 'ArrowUp') { e.preventDefault(); bump(1); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); bump(-1); }
+    if (e.key === 'Enter') { input.blur(); setDurationFromSpins(); Timer.start(); }
+  });
+  input.addEventListener('focus', () => input.select());
+  void step;
+});
+for (const s of PRESETS) {
+  const b = h('button', 'chip', s < 3600 ? `${s / 60} min` : `${s / 3600} hr`);
+  b.dataset.s = s;
+  b.addEventListener('click', () => { T.duration = s * 1000; Timer.after(); });
+  $('#presets').append(b);
+}
+
+/* World clocks */
+function renderWorld(now) {
+  const box = $('#world');
+  const d = new Date(now);
+  const localDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const key = prefs.cities.join() + prefs.h24 + d.getMinutes();
+  if (box.dataset.key === key) return;
+  box.dataset.key = key; box.textContent = '';
+  for (const tz of prefs.cities) {
+    const name = (CITIES.find(c => c[1] === tz) || [tz])[0];
+    let parts;
+    try { parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }).formatToParts(d).map(p => [p.type, p.value])); } catch { continue; }
+    const H = +parts.hour % 24, M = +parts.minute;
+    const theirDay = new Date(+parts.year, +parts.month - 1, +parts.day).getTime();
+    const dayDiff = Math.round((theirDay - localDay) / 864e5);
+    const offMin = Math.round(((theirDay + (H * 60 + M) * 60000) - (localDay + (d.getHours() * 60 + d.getMinutes()) * 60000)) / 60000);
+    const off = offMin === 0 ? 'Same time' : `${offMin > 0 ? '+' : '−'}${Math.abs(offMin) / 60}h`;
+    const t = prefs.h24 ? `${pad(H)}:${pad(M)}` : `${H % 12 || 12}:${pad(M)}<small>${H < 12 ? 'AM' : 'PM'}</small>`;
+    const night = H < 6 || H >= 19;
+    box.append(h('div', 'city', `<div class="nm"><span>${name}</span><span>${night ? '☾' : '☀'}</span></div><div class="tm">${t}</div><div class="mt">${dayDiff === 0 ? 'Today' : dayDiff > 0 ? 'Tomorrow' : 'Yesterday'} · ${off}</div>`));
+  }
+}
+
+/* ───────────── Mode / face / theme ───────────── */
+function setMode(mode) {
+  prefs.mode = mode; savePrefs();
+  $$('#modes button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+  $$('.panel').forEach(p => p.classList.toggle('active', p.dataset.for === mode));
+  moveInd();
+  mountFace(); syncWake();
+}
+function moveInd() {
+  const b = $(`#modes button[data-mode="${prefs.mode}"]`);
+  const ind = $('#modesInd');
+  ind.style.width = b.offsetWidth + 'px';
+  ind.style.transform = `translateX(${b.offsetLeft}px)`;
+}
+function setFace(id) { prefs.faces[prefs.mode] = id; savePrefs(); mountFace(); }
+function stepFace(d) { const i = FACES.indexOf(prefs.faces[prefs.mode]); setFace(FACES[(i + d + FACES.length) % FACES.length]); }
+function setTheme(id) {
+  prefs.theme = id; savePrefs();
+  document.body.dataset.theme = id;
+  $$('.theme-opt').forEach(b => b.classList.toggle('active', b.dataset.theme === id));
+  const meta = document.querySelector('meta[name=theme-color]') || document.head.appendChild(Object.assign(document.createElement('meta'), { name: 'theme-color' }));
+  meta.content = getComputedStyle(document.body).getPropertyValue('--bg').trim();
+}
+function stepTheme() { const i = THEMES.findIndex(t => t[0] === prefs.theme); setTheme(THEMES[(i + 1) % THEMES.length][0]); }
+
+/* ───────────── Settings drawer ───────────── */
+const FACE_ICONS = {
+  halo: '<svg viewBox="0 0 56 40" fill="none" stroke="currentColor" stroke-width="2"><circle cx="28" cy="20" r="16" opacity=".25"/><path d="M28 4a16 16 0 0 1 14 23.5" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"/><text x="28" y="24" font-size="10" text-anchor="middle" fill="currentColor" stroke="none" font-family="Inter">5:00</text></svg>',
+  flip: '<svg viewBox="0 0 56 40"><rect x="8" y="6" width="18" height="28" rx="3" fill="var(--card-top)" stroke="var(--line)"/><rect x="30" y="6" width="18" height="28" rx="3" fill="var(--card-top)" stroke="var(--line)"/><path d="M8 20h40" stroke="rgba(0,0,0,.5)"/><text x="17" y="26" font-size="16" text-anchor="middle" fill="currentColor" font-weight="600" font-family="Inter">4</text><text x="39" y="26" font-size="16" text-anchor="middle" fill="currentColor" font-weight="600" font-family="Inter">2</text></svg>',
+  segment: `<svg viewBox="0 0 56 40"><g transform="translate(14 4) scale(.32)">${Object.values(SEGS).map((p, i) => `<polygon points="${p}" fill="var(--seg-on)" opacity="${i === 6 ? .15 : 1}"/>`).join('')}</g><g transform="translate(34 4) scale(.32)">${Object.entries(SEGS).map(([k, p]) => `<polygon points="${p}" fill="var(--seg-on)" opacity="${'bc'.includes(k) ? 1 : .15}"/>`).join('')}</g></svg>`,
+  nixie: '<svg viewBox="0 0 56 40"><rect x="17" y="2" width="22" height="36" rx="11" fill="#1a110b" stroke="rgba(255,200,150,.3)"/><text x="28" y="28" font-size="20" text-anchor="middle" fill="#ffc890" style="filter:drop-shadow(0 0 3px #ff6a00)" font-family="Inter" font-weight="300">7</text></svg>',
+  analog: '<svg viewBox="0 0 56 40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="28" cy="20" r="17" opacity=".4"/><path d="M28 20V9M28 20l7 5"/><path d="M28 20l-9-7" stroke="var(--accent)" stroke-width="1.5"/></svg>',
+  roll: '<svg viewBox="0 0 56 40"><text x="20" y="12" font-size="12" text-anchor="middle" fill="currentColor" opacity=".25" font-family="Inter" font-weight="200">2</text><text x="20" y="28" font-size="18" text-anchor="middle" fill="currentColor" font-family="Inter" font-weight="200">3</text><text x="36" y="28" font-size="18" text-anchor="middle" fill="currentColor" font-family="Inter" font-weight="200">9</text><text x="36" y="40" font-size="12" text-anchor="middle" fill="currentColor" opacity=".25" font-family="Inter" font-weight="200">0</text><path d="M10 33h36" stroke="var(--accent)" stroke-width="2"/></svg>',
+};
+for (const id of FACES) {
+  const b = h('button', 'face-opt', FACE_ICONS[id] + `<span>${FACE_NAMES[id]}</span>`);
+  b.dataset.face = id; b.addEventListener('click', () => setFace(id)); $('#faceGrid').append(b);
+}
+for (const [id, name, c1, c2] of THEMES) {
+  const b = h('button', 'theme-opt', `<i style="background:linear-gradient(135deg,${c1},${c2})"></i><span>${name}</span>`);
+  b.dataset.theme = id; b.addEventListener('click', () => setTheme(id)); $('#themeGrid').append(b);
+}
+for (const [name, tz] of CITIES) {
+  const l = h('label', '', `<input type="checkbox" value="${tz}"> ${name}`);
+  const cb = $('input', l); cb.checked = prefs.cities.includes(tz);
+  cb.addEventListener('change', () => {
+    prefs.cities = CITIES.map(c => c[1]).filter(z => z === tz ? cb.checked : prefs.cities.includes(z));
+    savePrefs(); $('#world').dataset.key = '';
+  });
+  $('#cityGrid').append(l);
+}
+function syncSettings() {
+  $$('#dirCtl button').forEach(b => b.classList.toggle('active', b.dataset.dir === prefs.dir));
+  $('#optSound').checked = prefs.sound; $('#optVol').value = prefs.volume;
+  $('#opt24').checked = prefs.h24; $('#optSec').checked = prefs.seconds;
+  $('#q24').classList.toggle('active', prefs.h24); $('#qSec').classList.toggle('active', prefs.seconds);
+  $('#world').dataset.key = '';
+}
+$$('#dirCtl button').forEach(b => b.addEventListener('click', () => { prefs.dir = b.dataset.dir; savePrefs(); syncSettings(); }));
+$('#optSound').addEventListener('change', e => { prefs.sound = e.target.checked; savePrefs(); });
+$('#optVol').addEventListener('input', e => { prefs.volume = +e.target.value; savePrefs(); });
+$('#testSound').addEventListener('click', () => { const s = prefs.sound; prefs.sound = true; chime(); prefs.sound = s; });
+const toggle24 = () => { prefs.h24 = !prefs.h24; savePrefs(); syncSettings(); };
+const toggleSec = () => { prefs.seconds = !prefs.seconds; savePrefs(); syncSettings(); };
+$('#opt24').addEventListener('change', toggle24); $('#q24').addEventListener('click', toggle24);
+$('#optSec').addEventListener('change', toggleSec); $('#qSec').addEventListener('click', toggleSec);
+
+const openDrawer = open => document.body.classList.toggle('drawer-open', open);
+$('#settingsBtn').addEventListener('click', () => openDrawer(true));
+$('#closeDrawer').addEventListener('click', () => openDrawer(false));
+$('#scrim').addEventListener('click', () => openDrawer(false));
+
+/* ───────────── Header wiring ───────────── */
+$$('#modes button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+$('#facePrev').addEventListener('click', () => stepFace(-1));
+$('#faceNext').addEventListener('click', () => stepFace(1));
+const toggleFs = () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {}); };
+$('#fsBtn').addEventListener('click', toggleFs);
+window.addEventListener('resize', moveInd);
+
+// Fade chrome after 3s of stillness in fullscreen.
+let idleT;
+const wakeChrome = () => {
+  document.body.classList.remove('idle'); clearTimeout(idleT);
+  idleT = setTimeout(() => { if (document.fullscreenElement && !document.body.classList.contains('drawer-open')) document.body.classList.add('idle'); }, 3000);
+};
+['mousemove', 'pointerdown', 'keydown'].forEach(e => addEventListener(e, wakeChrome));
+document.addEventListener('fullscreenchange', wakeChrome);
+
+/* ───────────── Keyboard ───────────── */
+addEventListener('keydown', e => {
+  if (e.target.matches('input:not([type=checkbox]):not([type=range])') || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  const mode = prefs.mode;
+  if (k === ' ' || k === 'enter') {
+    if (e.target.closest('button') && k === 'enter') return;
+    e.preventDefault();
+    if (mode === 'timer') Timer.toggle(); else if (mode === 'stopwatch') SW.toggle();
+  } else if (k === 'l') { if (mode === 'stopwatch') SW.lap(); }
+  else if (k === 'r') { mode === 'timer' ? Timer.reset() : mode === 'stopwatch' && SW.reset(); }
+  else if (k === '1' || k === '2' || k === '3') setMode(['timer', 'stopwatch', 'clock'][+k - 1]);
+  else if (k === 'arrowright') stepFace(1);
+  else if (k === 'arrowleft') stepFace(-1);
+  else if (k === 't') stepTheme();
+  else if (k === 'f') toggleFs();
+  else if (k === 's' || k === ',') openDrawer(!document.body.classList.contains('drawer-open'));
+  else if (k === 'escape') openDrawer(false);
+});
+
+/* ───────────── Loop ───────────── */
+function tick(now) {
+  if (T.state === 'running' && now >= T.endAt) {
+    T.state = 'done'; T.doneAt = T.endAt; saveT(); renderTimerUI();
+    if (now - T.endAt < 60000) startAlarm(); else document.body.classList.add('alerting');
+  }
+  const urgent = T.state === 'running' && T.endAt - now <= 10000 && prefs.mode === 'timer';
+  document.body.classList.toggle('urgent', urgent);
+  document.body.classList.toggle('alerting', T.state === 'done' && prefs.mode === 'timer');
+  // Title
+  let title = 'Chrono';
+  if (T.state === 'done') title = "⏰ Time's up · Chrono";
+  else if (T.state === 'running' && prefs.mode === 'timer') title = `${fmt(Math.ceil((T.endAt - now) / 1000) * 1000).main} · Timer`;
+  else if (W.state === 'running' && prefs.mode === 'stopwatch') title = `${fmt(swElapsed(now)).main} · Stopwatch`;
+  else if (prefs.mode === 'clock') title = clockStr(new Date(now));
+  if (document.title !== title) document.title = title;
+}
+
+function frame() {
+  const now = Date.now();
+  tick(now);
+  const m = model(now);
+  if (face.update(m)) fit();
+  fitEl.classList.toggle('colon-dim', !!m.blink);
+  if (!face.ownCaption) {
+    if (capLabel.textContent !== m.label) capLabel.textContent = m.label;
+    if (capSub.textContent !== m.sub) capSub.textContent = m.sub;
+  }
+  if (prefs.mode === 'stopwatch') updateLiveLap(now);
+  if (prefs.mode === 'clock') renderWorld(now);
+  requestAnimationFrame(frame);
+}
+// Background tabs pause rAF; keep the alarm and title honest anyway.
+setInterval(() => { if (document.hidden) tick(Date.now()); }, 500);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { syncWake(); mountFace(); } });
+
+/* ───────────── Boot ───────────── */
+if (T.state === 'done') T.state = 'idle';
+setTheme(prefs.theme);
+syncSettings();
+renderTimerUI();
+renderSwUI();
+setMode(prefs.mode);
+document.fonts?.ready.then(() => { fit(); moveInd(); });
+requestAnimationFrame(frame);
+})();

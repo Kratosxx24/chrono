@@ -1,0 +1,56 @@
+# Chrono
+
+A timer, stopwatch and clock that are nice to look at. Plain HTML, CSS and JS. No build step and no dependencies.
+
+**Live:** https://kratosxx24.github.io/chrono/
+
+## Modes
+
+- **Timer**: counts down, or up to a target. Set it with spinners (scroll, arrow keys or type) or one-tap presets. Add a minute while it runs. When it hits zero it plays a bell chime and keeps counting overtime (`+00:12`) until you stop it. The last 10 seconds turn red.
+- **Stopwatch**: centisecond precision and laps, each with a bar graph. The fastest lap is marked green and the slowest red.
+- **Clock**: 12 or 24 hour, seconds on or off (the colon blinks when they're off), and world clocks for up to 12 cities showing the day and time offset.
+
+## Faces
+
+Each mode remembers its own face.
+
+| Face | Look |
+|---|---|
+| **Halo** | Glowing progress ring with 60 tick marks and thin type |
+| **Flip** | Split-flap cards that flip in 3D |
+| **Segment** | Seven-segment LCD with ghost segments (a Casio-style LCD in the Paper theme) |
+| **Nixie** | Glowing orange cathode tubes behind glass mesh |
+| **Analog** | Real clock hands. The timer shows a shrinking wedge; the stopwatch has chronograph subdials |
+| **Roll** | Huge thin digits that roll like an odometer, with a progress hairline |
+
+## Themes
+
+Aurora · Ember · Glacier · Verdant · Mono · Paper (light)
+
+## Keyboard
+
+| Key | Action |
+|---|---|
+| `Space` | Start / pause (stops the alarm too) |
+| `L` | Lap |
+| `R` | Reset |
+| `1` `2` `3` | Timer / Stopwatch / Clock |
+| `←` `→` | Previous / next face |
+| `T` | Next theme |
+| `F` | Fullscreen (controls fade out after 3 s of no movement) |
+| `S` | Settings |
+
+## More
+
+- Running timers and stopwatches survive a page refresh (saved in `localStorage`).
+- The tab title shows the live time, and the alarm still fires in a background tab.
+- The screen stays awake while a timer is running (Wake Lock API).
+- Respects `prefers-reduced-motion`.
+
+## Run locally
+
+Open `index.html`, or serve the folder:
+
+```bash
+python -m http.server 5173
+```
