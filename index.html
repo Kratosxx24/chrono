@@ -8,7 +8,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%238b7bff'/%3E%3Cstop offset='1' stop-color='%233de0d0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='24' fill='none' stroke='%23222' stroke-width='8'/%3E%3Cpath d='M32 8a24 24 0 1 1-24 24' fill='none' stroke='url(%23g)' stroke-width='8' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..700&family=Instrument+Serif&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body data-theme="aurora">
@@ -91,24 +91,79 @@
 
 <div class="scrim" id="scrim"></div>
 <aside class="drawer" id="drawer" aria-label="Settings">
-  <div class="drawer-head"><h2>Settings</h2><button class="icon" id="closeDrawer" aria-label="Close">✕</button></div>
-  <h3>Face <small id="faceFor"></small></h3>
-  <div class="face-grid" id="faceGrid"></div>
-  <h3>Theme</h3>
-  <div class="theme-grid" id="themeGrid"></div>
-  <h3>Timer</h3>
-  <div class="row"><span>Direction</span>
-    <div class="seg-ctl" id="dirCtl"><button data-dir="down">Count down</button><button data-dir="up">Count up</button></div></div>
-  <label class="row"><span>Chime when done</span><input type="checkbox" class="switch" id="optSound"></label>
-  <div class="row"><span>Volume</span><input type="range" id="optVol" min="0" max="1" step="0.05"></div>
-  <div class="row"><span></span><button class="chip" id="testSound">Play chime</button></div>
-  <h3>Clock</h3>
-  <label class="row"><span>24-hour time</span><input type="checkbox" class="switch" id="opt24"></label>
-  <label class="row"><span>Show seconds</span><input type="checkbox" class="switch" id="optSec"></label>
-  <div class="row col"><span>World clocks</span><div class="city-grid" id="cityGrid"></div></div>
-  <h3>Life</h3>
-  <label class="row"><span>Birthday</span><input type="date" class="field" id="optBirth"></label>
-  <label class="row"><span>Lifespan (years)</span><input type="number" class="field" id="optSpan" min="1" max="130"></label>
+  <div class="drawer-head">
+    <div><h2>Settings</h2><p class="drawer-sub">Changes save automatically</p></div>
+    <button class="icon" id="closeDrawer" aria-label="Close settings">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="drawer-body">
+    <section class="set-sec" style="--i:0">
+      <header class="sec-head"><h3>Face</h3><p>How the time is drawn. Each mode keeps its own.</p></header>
+      <div class="seg-ctl wide" id="faceModeCtl">
+        <button data-m="timer">Timer</button><button data-m="stopwatch">Stopwatch</button><button data-m="clock">Clock</button><button data-m="life">Life</button>
+      </div>
+      <div class="face-grid" id="faceGrid"></div>
+    </section>
+
+    <section class="set-sec" style="--i:1">
+      <header class="sec-head"><h3>Theme</h3><p>Colour and mood for the whole app.</p></header>
+      <div class="theme-grid" id="themeGrid"></div>
+    </section>
+
+    <section class="set-sec" style="--i:2">
+      <header class="sec-head"><h3>Timer &amp; Alarm</h3><p>What happens when a countdown runs out.</p></header>
+      <div class="group">
+        <div class="row"><div class="lbl">Direction<small>Show time left, or time elapsed</small></div>
+          <div class="seg-ctl" id="dirCtl"><button data-dir="down">Down</button><button data-dir="up">Up</button></div></div>
+        <label class="row"><div class="lbl">Chime when done<small>Repeats until you stop it (up to 6 times)</small></div><input type="checkbox" class="switch" id="optSound"></label>
+        <div class="row"><div class="lbl">Sound</div>
+          <div class="seg-ctl" id="soundCtl"><button data-s="bell">Bell</button><button data-s="marimba">Marimba</button><button data-s="digital">Digital</button></div></div>
+        <div class="row vol-row">
+          <svg class="vol-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l5 4V6L7 10H4z"/><path d="M16 9.5a4 4 0 0 1 0 5M18.5 7a7.5 7.5 0 0 1 0 10"/></svg>
+          <input type="range" class="range" id="optVol" min="0" max="1" step="0.05" aria-label="Volume">
+          <span class="vol-val" id="volVal"></span>
+          <button class="icon sm" id="testSound" title="Play chime" aria-label="Play chime"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M7 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L8.5 4.64A1 1 0 0 0 7 5.5z"/></svg></button>
+        </div>
+      </div>
+    </section>
+
+    <section class="set-sec" style="--i:3">
+      <header class="sec-head"><h3>Clock</h3><p>How the time of day reads, here and elsewhere.</p></header>
+      <div class="group">
+        <label class="row"><div class="lbl">24-hour time<small id="h24Hint"></small></div><input type="checkbox" class="switch" id="opt24"></label>
+        <label class="row"><div class="lbl">Show seconds<small>When off, the colon blinks</small></div><input type="checkbox" class="switch" id="optSec"></label>
+      </div>
+      <div class="sub-head"><span>World Clocks</span><span id="cityCount"></span></div>
+      <div class="city-chips" id="cityGrid"></div>
+    </section>
+
+    <section class="set-sec" style="--i:4">
+      <header class="sec-head"><h3>Life</h3><p>The numbers behind the Life countdown.</p></header>
+      <div class="group">
+        <label class="row"><div class="lbl">Birthday</div><input type="date" class="field" id="optBirth"></label>
+        <div class="row"><div class="lbl">Lifespan<small>In years</small></div>
+          <div class="stepper"><button id="spanDown" aria-label="Fewer years">−</button><input id="optSpan" inputmode="numeric" aria-label="Lifespan in years"><button id="spanUp" aria-label="More years">+</button></div></div>
+        <div class="row presets-row" id="spanPresets"></div>
+      </div>
+      <p class="note" id="lifeNote"></p>
+    </section>
+
+    <section class="set-sec" style="--i:5">
+      <header class="sec-head"><h3>Shortcuts</h3><p>Everything works without a mouse.</p></header>
+      <div class="keys">
+        <div><kbd>Space</kbd>Start / pause</div><div><kbd>L</kbd>Lap</div>
+        <div><kbd>R</kbd>Reset</div><div><kbd>1</kbd>–<kbd>4</kbd>Modes</div>
+        <div><kbd>←</kbd><kbd>→</kbd>Face</div><div><kbd>T</kbd>Theme</div>
+        <div><kbd>F</kbd>Fullscreen</div><div><kbd>S</kbd>Settings</div>
+      </div>
+    </section>
+
+    <footer class="drawer-foot">
+      <button class="danger" id="resetAll">Reset all settings</button>
+      <a href="https://github.com/Kratosxx24/chrono" target="_blank" rel="noopener">Chrono on GitHub ↗</a>
+    </footer>
+  </div>
 </aside>
 
 <script src="app.js"></script>
