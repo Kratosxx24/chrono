@@ -1,5 +1,7 @@
 # Chrono
 
+![Chrono screenshot](.github/screenshot.png)
+
 A timer, stopwatch, clock and life countdown that are nice to look at. Plain HTML, CSS and JS. No build step and no dependencies.
 
 **Live:** https://kratosxx24.github.io/chrono/
