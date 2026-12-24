@@ -550,12 +550,13 @@ function stopAlarm() {
   chimeCount = 0; document.body.classList.remove('alerting');
   if (master) { master.disconnect(); master = null; } // cut whatever is still ringing
   note?.close(); note = null;
+  swReg?.getNotifications?.({ tag: 'chrono-timer' }).then(l => l.forEach(n => n.close()), () => {});
 }
 
 /* ───────────── Notifications ───────────── */
-let note = null;
+let note = null, swReg = null;
 const canNotify = () => 'Notification' in window && Notification.permission === 'granted';
-// Returns false where the browser refuses (Android only allows these from a service worker).
+// Android only allows these from the service worker, so that is the fallback. False if neither works.
 function notify(title, body, stay) {
   try {
     note?.close();
@@ -563,7 +564,11 @@ function notify(title, body, stay) {
     note = new Notification(title, { body, tag: 'chrono-timer', requireInteraction: !!stay, silent: true });
     note.onclick = () => { window.focus(); setMode('timer'); note?.close(); };
     return true;
-  } catch { return false; }
+  } catch {
+    if (!swReg?.showNotification) return false;
+    swReg.showNotification(title, { body, tag: 'chrono-timer', requireInteraction: !!stay, icon: 'icons/icon-192.png' }).catch(() => {});
+    return true;
+  }
 }
 function notifyDone() {
   if (prefs.notify && canNotify() && (document.hidden || !document.hasFocus())) notify("Time's up", `Your ${fmt(T.total).main} timer has finished.`, true);
@@ -1017,6 +1022,9 @@ function tick(now) {
   const pill = $('#alarmPill'), showPill = T.state === 'done' && (prefs.mode !== 'timer' || document.body.classList.contains('drawer-open'));
   if (pill.hidden === showPill) pill.hidden = !showPill;
   if (showPill) { const over = '+' + fmt(now - T.doneAt).main; if ($('#alarmOver').textContent !== over) $('#alarmOver').textContent = over; }
+  // A refresh can leave sound locked until the next tap, so don't offer one while a timer needs it.
+  const showUpd = updateReady && T.state !== 'running' && T.state !== 'done', upd = $('#updatePill');
+  if (upd.hidden === showUpd) upd.hidden = !showUpd;
   // Title
   let title = 'Chrono';
   if (T.state === 'done') title = "⏰ Time's up · Chrono";
@@ -1041,6 +1049,43 @@ function frame() {
   if (prefs.mode === 'clock') renderWorld(now);
   if (prefs.mode === 'life') renderLife(now);
   requestAnimationFrame(frame);
+}
+
+/* ───────────── Installed app ───────────── */
+let updateReady = false, lastCheck = 0;
+// Skipped on localhost, where a saved copy would hide edits; add ?sw to try it there.
+const local = ['localhost', '127.0.0.1'].includes(location.hostname) && !new URLSearchParams(location.search).has('sw');
+if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !local) {
+  const sw = navigator.serviceWorker;
+  const checkUpdate = () => { if (Date.now() - lastCheck > 60000) { lastCheck = Date.now(); swReg?.active?.postMessage('check'); } };
+  sw.addEventListener('message', e => {
+    if (e.data === 'updated') updateReady = true;
+    if (e.data === 'show-timer') setMode('timer');
+  });
+  const register = () => sw.register('sw.js').then(() => sw.ready).then(r => { swReg = r; checkUpdate(); }).catch(() => {});
+  if (document.readyState === 'complete') register(); else addEventListener('load', register);
+  // An installed clock can stay open for weeks, so look again on return and every few hours.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+  setInterval(checkUpdate, 4 * 36e5);
+}
+$('#updateNow').addEventListener('click', () => location.reload());
+$('#updateLater').addEventListener('click', () => { updateReady = false; });
+
+let installPrompt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; $('#install').hidden = false; });
+addEventListener('appinstalled', () => { installPrompt = null; $('#install').hidden = true; });
+$('#installBtn').addEventListener('click', async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null; // each prompt works once
+  $('#install').hidden = true;
+});
+// iPhones and iPads have no install prompt, only the Share menu.
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+if (ios && !navigator.standalone) {
+  $('#install').hidden = false; $('#installBtn').hidden = true;
+  $('#installHint').textContent = 'Tap Share, then Add to Home Screen. Works offline too';
 }
 
 /* ───────────── Other tabs ───────────── */
