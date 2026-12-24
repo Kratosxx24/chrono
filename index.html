@@ -89,7 +89,8 @@
 </div>
 
 <div class="scrim" id="scrim"></div>
-<aside class="drawer" id="drawer" aria-label="Settings">
+<div class="alarm-pill" id="alarmPill" role="alert" hidden><span>Time's up</span><span id="alarmOver" aria-hidden="true"></span><button id="alarmStop">Stop</button></div>
+<aside class="drawer" id="drawer" aria-label="Settings" inert>
   <div class="drawer-head">
     <div><h2>Settings</h2><p class="drawer-sub">Changes save automatically</p></div>
     <button class="icon" id="closeDrawer" aria-label="Close settings">

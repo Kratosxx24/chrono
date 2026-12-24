@@ -34,9 +34,9 @@ Aurora · Ember · Glacier · Verdant · Mono · Paper (light)
 
 | Key | Action |
 |---|---|
-| `Space` | Start / pause (stops the alarm too) |
+| `Space` | Start / pause (stops the alarm too, from any mode) |
 | `L` | Lap |
-| `R` | Reset |
+| `R` | Reset (pause the stopwatch first) |
 | `1` `2` `3` `4` | Timer / Stopwatch / Clock / Life |
 | `←` `→` | Previous / next face |
 | `T` | Next theme |
@@ -45,7 +45,7 @@ Aurora · Ember · Glacier · Verdant · Mono · Paper (light)
 
 ## More
 
-- Running timers and stopwatches survive a page refresh (saved in `localStorage`).
+- Running timers and stopwatches survive a page refresh (saved in `localStorage`), and open tabs stay in sync.
 - The tab title shows the live time, and the alarm still fires in a background tab.
 - The screen stays awake while a timer is running (Wake Lock API).
 - Respects `prefers-reduced-motion`.
