@@ -33,7 +33,7 @@ const PRESETS = [60, 180, 300, 600, 900, 1500, 1800, 2700, 3600];
 
 const PREF_DEFAULTS = {
   mode: 'timer', theme: 'aurora', birth: '2005-09-24', lifespan: 80,
-  h24: false, seconds: true, dir: 'down', sound: true, volume: .7, chime: 'bell',
+  h24: false, seconds: true, dir: 'down', sound: true, notify: false, volume: .7, chime: 'bell',
   cities: ['America/New_York', 'Europe/London', 'Asia/Tokyo', 'Australia/Sydney'],
 };
 const FACE_DEFAULTS = { timer: 'halo', stopwatch: 'roll', clock: 'flip', life: 'roll' };
@@ -534,16 +534,39 @@ function chime(force) {
   else if (prefs.chime === 'marimba') [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5].forEach((f, i) => marimba(t + i * .13 + (i > 3 ? .12 : 0), f, v * .5));
   else [880, 1108.73, 1318.51, 1760].forEach((f, i) => bell(t + i * .22, f, v * .22 * (i === 3 ? 1.2 : 1)));
 }
-let chimeTimer = null, chimeCount = 0;
+// Repeats are driven by tick(), so they keep time in a background tab too.
+let nextChime = 0, chimeCount = 0;
 function startAlarm() {
   document.body.classList.add('alerting');
-  chime(); chimeCount = 1;
-  clearInterval(chimeTimer);
-  chimeTimer = setInterval(() => { if (T.state !== 'done' || ++chimeCount > 6) return clearInterval(chimeTimer); chime(); }, 4000);
+  chime(); chimeCount = 1; nextChime = Date.now() + 4000;
+  notifyDone();
+}
+function repeatAlarm(now) {
+  if (T.state !== 'done' || !chimeCount || now < nextChime) return;
+  if (++chimeCount > 6) { chimeCount = 0; return; }
+  chime(); nextChime = now + 4000;
 }
 function stopAlarm() {
-  clearInterval(chimeTimer); document.body.classList.remove('alerting');
+  chimeCount = 0; document.body.classList.remove('alerting');
   if (master) { master.disconnect(); master = null; } // cut whatever is still ringing
+  note?.close(); note = null;
+}
+
+/* ───────────── Notifications ───────────── */
+let note = null;
+const canNotify = () => 'Notification' in window && Notification.permission === 'granted';
+// Returns false where the browser refuses (Android only allows these from a service worker).
+function notify(title, body, stay) {
+  try {
+    note?.close();
+    // The shared tag means several open Chrono tabs still show one notification.
+    note = new Notification(title, { body, tag: 'chrono-timer', requireInteraction: !!stay, silent: true });
+    note.onclick = () => { window.focus(); setMode('timer'); note?.close(); };
+    return true;
+  } catch { return false; }
+}
+function notifyDone() {
+  if (prefs.notify && canNotify() && (document.hidden || !document.hasFocus())) notify("Time's up", `Your ${fmt(T.total).main} timer has finished.`, true);
 }
 
 /* ───────────── Wake lock ───────────── */
@@ -846,6 +869,7 @@ function syncSettings() {
   $$('#dirCtl button').forEach(b => b.classList.toggle('active', b.dataset.dir === prefs.dir));
   $$('#soundCtl button').forEach(b => b.classList.toggle('active', b.dataset.s === prefs.chime));
   $('#optSound').checked = prefs.sound;
+  $('#optNotify').checked = prefs.notify && canNotify();
   const vol = $('#optVol'); vol.value = prefs.volume; vol.style.setProperty('--v', prefs.volume * 100 + '%');
   $('#volVal').textContent = Math.round(prefs.volume * 100) + '%';
   $('#opt24').checked = prefs.h24; $('#optSec').checked = prefs.seconds;
@@ -866,6 +890,19 @@ function syncSettings() {
 $$('#dirCtl button').forEach(b => b.addEventListener('click', () => { prefs.dir = b.dataset.dir; savePrefs(); syncSettings(); }));
 $$('#soundCtl button').forEach(b => b.addEventListener('click', () => { prefs.chime = b.dataset.s; savePrefs(); syncSettings(); chime(true); }));
 $('#optSound').addEventListener('change', e => { prefs.sound = e.target.checked; savePrefs(); });
+const NOTIFY_HINT = $('#notifyHint').textContent;
+$('#optNotify').addEventListener('change', async e => {
+  let hint = NOTIFY_HINT;
+  prefs.notify = false;
+  if (e.target.checked) {
+    if (!('Notification' in window)) hint = "This browser doesn't support them here";
+    else if (await Notification.requestPermission() !== 'granted') hint = "Blocked. Allow them in your browser's site settings";
+    else if (!notify('Notifications are on', "Chrono will tell you when a timer ends.")) hint = "This browser doesn't support them here";
+    else prefs.notify = true;
+  }
+  $('#notifyHint').textContent = hint;
+  savePrefs(); syncSettings();
+});
 $('#optVol').addEventListener('input', e => { prefs.volume = +e.target.value; savePrefs(); syncSettings(); });
 $('#optVol').addEventListener('change', () => chime(true));
 $('#testSound').addEventListener('click', () => chime(true));
@@ -973,6 +1010,7 @@ function tick(now) {
     T.state = 'done'; T.doneAt = T.endAt; saveT(); renderTimerUI();
     if (now - T.endAt < 60000) startAlarm(); else document.body.classList.add('alerting');
   }
+  repeatAlarm(now);
   const urgent = T.state === 'running' && T.endAt - now <= 10000 && prefs.mode === 'timer';
   document.body.classList.toggle('urgent', urgent);
   document.body.classList.toggle('alerting', T.state === 'done' && prefs.mode === 'timer');
@@ -1014,7 +1052,7 @@ addEventListener('storage', e => {
     Object.assign(T, store.get('timer', {}));
     if (T.state !== 'done') stopAlarm();
     else if (was !== 'done' && Date.now() - T.doneAt < 60000) startAlarm();
-    renderTimerUI(); syncWake();
+    renderTimerUI(); syncWake(); syncBeat();
   } else if (e.key === 'chrono:sw') {
     Object.assign(W, store.get('sw', {})); renderSwUI(); syncWake();
   } else if (e.key === 'chrono:prefs') {
@@ -1028,8 +1066,22 @@ addEventListener('storage', e => {
 });
 
 // Background tabs pause rAF; keep the alarm and title honest anyway.
-setInterval(() => { if (document.hidden) tick(Date.now()); }, 500);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { syncWake(); mountFace(); } });
+const bgTick = () => { if (document.hidden) tick(Date.now()); };
+setInterval(bgTick, 500);
+// Browsers can cut a hidden page's own timers to one a minute, which made the alarm late.
+// A worker's timers aren't held back like that, so it keeps the beat while a timer is on.
+let beat = null;
+function syncBeat() {
+  const want = document.hidden && (T.state === 'running' || (T.state === 'done' && chimeCount > 0));
+  if (want && !beat) {
+    try {
+      const url = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 250)'], { type: 'text/javascript' }));
+      beat = new Worker(url); URL.revokeObjectURL(url);
+      beat.onmessage = () => { bgTick(); syncBeat(); };
+    } catch {} // the interval above still covers it, just less precisely
+  } else if (!want && beat) { beat.terminate(); beat = null; }
+}
+document.addEventListener('visibilitychange', () => { syncBeat(); if (!document.hidden) { syncWake(); mountFace(); } });
 
 /* ───────────── Boot ───────────── */
 if (T.state === 'done' && Date.now() - T.doneAt < 60000) startAlarm(); // refreshed mid-alarm
@@ -1040,4 +1092,5 @@ renderSwUI();
 setMode(prefs.mode);
 document.fonts?.ready.then(() => { fit(); moveInd(); });
 requestAnimationFrame(frame);
+syncBeat(); // opened straight into a background tab
 })();

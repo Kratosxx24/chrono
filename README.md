@@ -46,7 +46,7 @@ Aurora · Ember · Glacier · Verdant · Mono · Paper (light)
 ## More
 
 - Running timers and stopwatches survive a page refresh (saved in `localStorage`), and open tabs stay in sync.
-- The tab title shows the live time, and the alarm still fires in a background tab.
+- The tab title shows the live time, and the alarm rings on time in a background tab. Desktop notifications are optional (Settings).
 - The screen stays awake while a timer is running (Wake Lock API).
 - Respects `prefers-reduced-motion`.
 
