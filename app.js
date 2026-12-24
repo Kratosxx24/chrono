@@ -33,7 +33,7 @@ const PRESETS = [60, 180, 300, 600, 900, 1500, 1800, 2700, 3600];
 
 const PREF_DEFAULTS = {
   mode: 'timer', theme: 'aurora', birth: '2005-09-24', lifespan: 80,
-  h24: false, seconds: true, dir: 'down', sound: true, notify: false, volume: .7, chime: 'bell',
+  h24: false, seconds: true, dir: 'down', sound: true, ticks: true, notify: false, volume: .7, chime: 'bell',
   cities: ['America/New_York', 'Europe/London', 'Asia/Tokyo', 'Australia/Sydney'],
 };
 const FACE_DEFAULTS = { timer: 'halo', stopwatch: 'roll', clock: 'flip', life: 'roll' };
@@ -52,11 +52,24 @@ function cleanPrefs(saved) {
 const prefs = cleanPrefs(store.get('prefs', {}));
 const savePrefs = () => store.set('prefs', prefs);
 
-// `duration` is the length the user set; `total` is the current run, including any added minutes.
-const T = Object.assign({ duration: 300000, total: 0, state: 'idle', endAt: 0, remaining: 0, doneAt: 0 }, store.get('timer', {}));
-if (!T.total) T.total = T.duration;
+// What Start will run: a length, or a routine such as Pomodoro.
+const setup = { duration: 300000, routine: null };
+// The timer that is on (running, paused or ringing), or null. See runs.js.
+let run = null;
+function loadTimer() {
+  const old = store.get('timer', null), saved = store.get('runs', null); // 'timer' is from older versions
+  Object.assign(setup, store.get('setup', null) || { duration: old?.duration });
+  if (!(setup.duration >= 0)) setup.duration = 300000;
+  if (!Runs.has(setup.routine)) setup.routine = null;
+  const r = saved ? saved.list?.[0] : Runs.fromOld(old);
+  run = Runs.valid(r) ? r : null;
+}
+// A list, ready for several timers at once.
+const saveTimer = () => { store.set('setup', setup); store.set('runs', { v: 1, list: run ? [run] : [] }); };
+loadTimer(); saveTimer();
+const timerState = () => run ? run.state : 'idle';
+const isRoutine = () => !!run && run.steps.length > 1;
 const W = Object.assign({ state: 'idle', startAt: 0, acc: 0, laps: [] }, store.get('sw', {}));
-const saveT = () => store.set('timer', T);
 const saveW = () => store.set('sw', W);
 
 /* ───────────── Formatting ───────────── */
@@ -87,25 +100,28 @@ function life(now) {
   return { birth, end, rem: end - now, span: end - birth, age, yearsLeft: prefs.lifespan - age };
 }
 function swElapsed(now) { return W.acc + (W.state === 'running' ? now - W.startAt : 0); }
-function timerRemaining(now) {
-  return T.state === 'running' ? Math.max(0, T.endAt - now) : T.state === 'paused' ? T.remaining : T.state === 'done' ? 0 : T.duration;
-}
+const stepLabel = s => s.name + (s.rounds ? ` · ${s.round} of ${s.rounds}` : '');
 
 function model(now, mode = prefs.mode) {
   if (mode === 'timer') {
-    const rem = timerRemaining(now), dur = (T.state === 'idle' ? T.duration : T.total) || 1;
-    if (T.state === 'done') {
-      const f = fmt(now - T.doneAt);
-      return { mode, main: '+' + f.main, frac: '', progress: prefs.dir === 'down' ? 0 : 1, remFrac: 0, label: "Time's up", sub: 'Overtime', total: now - T.doneAt };
+    const state = timerState(), down = prefs.dir === 'down';
+    if (state === 'done') {
+      const f = fmt(now - run.doneAt);
+      return { mode, main: '+' + f.main, frac: '', progress: down ? 0 : 1, remFrac: 0, label: run.routine ? run.name + ' done' : "Time's up", sub: 'Overtime', total: now - run.doneAt };
     }
-    const shown = prefs.dir === 'down' ? Math.ceil(rem / 1000) * 1000 : Math.floor((dur - rem) / 1000) * 1000;
-    const labels = { idle: prefs.dir === 'down' ? 'Ready' : 'Count up', running: prefs.dir === 'down' ? 'Remaining' : 'Elapsed', paused: 'Paused' };
-    const ends = new Date(now + rem);
-    return {
-      mode, main: fmt(shown).main, frac: '', remFrac: rem / dur,
-      progress: prefs.dir === 'down' ? rem / dur : 1 - rem / dur,
-      label: labels[T.state], sub: T.state === 'running' ? 'Ends ' + clockStr(ends) : prefs.dir === 'up' ? 'Target ' + fmt(dur).main : fmt(dur).main + ' total',
-    };
+    const routine = !run && setup.routine ? Runs.ROUTINES[setup.routine] : null;
+    const p = run && Runs.at(run, now);
+    const idleMs = routine ? Runs.total({ steps: routine.build() }) : setup.duration;
+    const rem = p ? p.left : idleMs, dur = (p ? p.step.ms : idleMs) || 1;
+    const shown = down ? Math.ceil(rem / 1000) * 1000 : Math.floor((dur - rem) / 1000) * 1000;
+    let label = { idle: down ? 'Ready' : 'Count up', running: down ? 'Remaining' : 'Elapsed', paused: 'Paused' }[state];
+    let sub = state === 'running' ? 'Ends ' + clockStr(new Date(now + rem)) : down ? fmt(dur).main + ' total' : 'Target ' + fmt(dur).main;
+    if (routine) { label = routine.name; sub = routine.note; }
+    else if (isRoutine()) {
+      if (state === 'running') label = stepLabel(p.step);
+      sub = state === 'paused' ? stepLabel(p.step) : p.next ? `Next: ${p.next.name} ${fmt(p.next.ms).main}` : 'Last step';
+    }
+    return { mode, main: fmt(shown).main, frac: '', remFrac: rem / dur, progress: down ? rem / dur : 1 - rem / dur, label, sub };
   }
   if (mode === 'life') {
     const L = life(now);
@@ -526,7 +542,7 @@ function chime(force) {
   if (a.state !== 'running') {
     if (chimeWaiting) return;
     chimeWaiting = true;
-    a.resume().then(() => { chimeWaiting = false; if (force || T.state === 'done') chime(force); }, () => { chimeWaiting = false; });
+    a.resume().then(() => { chimeWaiting = false; if (force || timerState() === 'done') chime(force); }, () => { chimeWaiting = false; });
     return;
   }
   const t = a.currentTime + .05, v = prefs.volume;
@@ -542,13 +558,15 @@ function startAlarm() {
   notifyDone();
 }
 function repeatAlarm(now) {
-  if (T.state !== 'done' || !chimeCount || now < nextChime) return;
+  if (timerState() !== 'done' || !chimeCount || now < nextChime) return;
   if (++chimeCount > 6) { chimeCount = 0; return; }
   chime(); nextChime = now + 4000;
 }
+// Cuts whatever is sounding or scheduled.
+function silence() { if (master) { master.disconnect(); master = null; } }
 function stopAlarm() {
   chimeCount = 0; document.body.classList.remove('alerting');
-  if (master) { master.disconnect(); master = null; } // cut whatever is still ringing
+  silence();
   note?.close(); note = null;
   swReg?.getNotifications?.({ tag: 'chrono-timer' }).then(l => l.forEach(n => n.close()), () => {});
 }
@@ -570,14 +588,37 @@ function notify(title, body, stay) {
     return true;
   }
 }
+const away = () => prefs.notify && canNotify() && (document.hidden || !document.hasFocus());
 function notifyDone() {
-  if (prefs.notify && canNotify() && (document.hidden || !document.hasFocus())) notify("Time's up", `Your ${fmt(T.total).main} timer has finished.`, true);
+  if (away()) notify("Time's up", run.routine ? `${run.name} is finished.` : `Your ${fmt(Runs.total(run)).main} timer has finished.`, true);
+}
+
+/* ───────────── Steps of a routine ───────────── */
+let seenStep = null, tickedStep = null;
+const STEP_NOTES = { work: [659.25, 987.77, 659.25, 987.77], rest: [783.99, 523.25] };
+function watchSteps(now) {
+  if (timerState() !== 'running' || !isRoutine()) return;
+  const p = Runs.at(run, now);
+  if (p.i !== seenStep) {
+    // One cue, however many steps went by while the computer slept.
+    seenStep = p.i;
+    if (prefs.sound && audio()?.state === 'running') (STEP_NOTES[p.step.kind] || STEP_NOTES.rest).forEach((f, i) => marimba(actx.currentTime + .03 + i * .15, f, prefs.volume * .7));
+    if (away() && p.step.ms >= 60000) notify(p.step.name, fmt(p.step.ms).main + (p.next ? `, then ${p.next.name.toLowerCase()}` : ', last step'));
+  }
+  // Ticks for the last three seconds go on the audio clock, so they land exactly.
+  if (prefs.sound && prefs.ticks && p.step.ms <= 120000 && p.left <= 3300 && tickedStep !== p.i) {
+    tickedStep = p.i;
+    if (audio()?.state === 'running') for (const n of [3, 2, 1]) {
+      const wait = (p.left - n * 1000) / 1000;
+      if (wait > -.05) beep(actx.currentTime + Math.max(0, wait), 880, .07, prefs.volume * .16, 'sine');
+    }
+  }
 }
 
 /* ───────────── Wake lock ───────────── */
 let wake = null;
 async function syncWake() {
-  const want = T.state === 'running' || W.state === 'running' || prefs.mode === 'clock' || prefs.mode === 'life';
+  const want = timerState() === 'running' || W.state === 'running' || prefs.mode === 'clock' || prefs.mode === 'life';
   try {
     if (want && !wake && 'wakeLock' in navigator && !document.hidden) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
     else if (!want && wake) { await wake.release(); wake = null; }
@@ -586,19 +627,31 @@ async function syncWake() {
 
 /* ───────────── Timer actions ───────────── */
 const Timer = {
-  start() { if (!T.duration) return; audio(); T.state = 'running'; T.total = T.duration; T.endAt = Date.now() + T.total; this.after(); },
-  pause() { T.remaining = Math.max(0, T.endAt - Date.now()); T.state = 'paused'; this.after(); },
-  resume() { T.endAt = Date.now() + T.remaining; T.state = 'running'; this.after(); },
-  reset() { stopAlarm(); T.state = 'idle'; this.after(); },
-  restart() { stopAlarm(); this.start(); },
-  add() {
-    if (T.state === 'running') { T.endAt += 60000; T.total += 60000; }
-    else if (T.state === 'paused') { T.remaining += 60000; T.total += 60000; }
-    else if (T.state === 'done') { stopAlarm(); T.total = 60000; T.state = 'running'; T.endAt = Date.now() + 60000; }
+  start() {
+    if (!setup.routine && !setup.duration) return;
+    audio();
+    run = setup.routine ? Runs.fromRoutine(setup.routine, Date.now()) : Runs.plain(setup.duration, Date.now());
     this.after();
   },
-  toggle() { ({ idle: () => this.start(), running: () => this.pause(), paused: () => this.resume(), done: () => this.reset() })[T.state](); },
-  after() { saveT(); renderTimerUI(); syncWake(); },
+  pause() { silence(); Runs.pause(run, Date.now()); this.after(); },
+  resume() { audio(); Runs.resume(run, Date.now()); this.after(); },
+  reset() { stopAlarm(); run = null; this.after(); },
+  restart() { stopAlarm(); this.start(); },
+  add() {
+    if (timerState() === 'done') { stopAlarm(); audio(); run = Runs.plain(60000, Date.now()); }
+    else if (run) { silence(); Runs.extend(run, 60000, Date.now()); }
+    this.after();
+  },
+  skip() { if (!isRoutine() || run.state === 'done') return; silence(); audio(); if (Runs.skip(run, Date.now())) this.after(); else this.reset(); },
+  back() { if (!isRoutine() || run.state === 'done') return; silence(); audio(); Runs.back(run, Date.now()); this.after(); },
+  choose(next) { Object.assign(setup, { routine: null }, next); this.after(); },
+  toggle() { ({ idle: () => this.start(), running: () => this.pause(), paused: () => this.resume(), done: () => this.reset() })[timerState()](); },
+  after() { saveTimer(); this.sync(); },
+  // Also used when another tab made the change.
+  sync() {
+    seenStep = run ? Runs.at(run, Date.now()).i : null; tickedStep = null;
+    renderTimerUI(); syncWake();
+  },
 };
 const SW = {
   start() { W.state = 'running'; W.startAt = Date.now(); this.after(); },
@@ -616,6 +669,9 @@ const ICONS = {
   reset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg>',
   flag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 21V4M6 4h11l-2 4 2 4H6"/></svg>',
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg>',
+  back: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5.5" width="2.6" height="13" rx="1.1"/><path d="M19 6.2v11.6a.9.9 0 0 1-1.4.75l-8.3-5.8a.9.9 0 0 1 0-1.5l8.3-5.8a.9.9 0 0 1 1.4.75z"/></svg>',
+  skip: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="16.4" y="5.5" width="2.6" height="13" rx="1.1"/><path d="M5 6.2v11.6a.9.9 0 0 0 1.4.75l8.3-5.8a.9.9 0 0 0 0-1.5l-8.3-5.8A.9.9 0 0 0 5 6.2z"/></svg>',
+  steps: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="9" width="10" height="6" rx="2"/><rect x="14" y="9" width="3.5" height="6" rx="1.5"/><rect x="19.5" y="9" width="2.5" height="6" rx="1.2"/></svg>',
   stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
 };
 function setControls(el, key, list) {
@@ -624,26 +680,53 @@ function setControls(el, key, list) {
   el.dataset.key = key; el.textContent = '';
   for (const [label, icon, fn, cls] of list) {
     const b = h('button', 'btn' + (cls ? ' ' + cls : ''), (ICONS[icon] || '') + `<span>${label}</span>`);
+    if (cls === 'ico') { b.title = label; b.setAttribute('aria-label', label); }
     b.addEventListener('click', fn); el.append(b);
   }
   if (hadFocus) $('.primary', el).focus({ preventScroll: true });
 }
 
 function renderTimerUI() {
-  const c = $('#timerControls');
-  const L = {
-    idle: [['Start', 'play', () => Timer.start(), 'primary']],
-    running: [['Reset', 'reset', () => Timer.reset()], ['Pause', 'pause', () => Timer.pause(), 'primary'], ['1 min', 'plus', () => Timer.add()]],
-    paused: [['Reset', 'reset', () => Timer.reset()], ['Resume', 'play', () => Timer.resume(), 'primary'], ['1 min', 'plus', () => Timer.add()]],
-    done: [['Restart', 'reset', () => Timer.restart()], ['Stop', 'stop', () => Timer.reset(), 'primary'], ['1 min', 'plus', () => Timer.add()]],
-  };
-  setControls(c, T.state, L[T.state]);
-  $('#setter').classList.toggle('hide', T.state !== 'idle');
-  const t = Math.round(T.duration / 1000);
+  const state = timerState(), steps = isRoutine();
+  const reset = ['Reset', 'reset', () => Timer.reset()], add = ['1 min', 'plus', () => Timer.add()];
+  const main = {
+    idle: ['Start', 'play', () => Timer.start(), 'primary'], running: ['Pause', 'pause', () => Timer.pause(), 'primary'],
+    paused: ['Resume', 'play', () => Timer.resume(), 'primary'], done: ['Stop', 'stop', () => Timer.reset(), 'primary'],
+  }[state];
+  const ico = ([label, icon, fn]) => [label, icon, fn, 'ico'];
+  const list = state === 'idle' ? [main]
+    : state === 'done' ? [['Restart', 'reset', () => Timer.restart()], main, add]
+    : steps ? [ico(reset), ['Back', 'back', () => Timer.back(), 'ico'], main, ['Skip', 'skip', () => Timer.skip(), 'ico'], ico(['Add 1 min', ...add.slice(1)])]
+    : [reset, main, add];
+  setControls($('#timerControls'), state + (steps ? ' steps' : ''), list);
+  $('#timerControls').classList.toggle('many', steps && state !== 'done');
+  $('#setter').classList.toggle('hide', state !== 'idle');
+  $('#setter').classList.toggle('routine', !!setup.routine);
+  const t = Math.round(setup.duration / 1000);
   const vals = { h: Math.floor(t / 3600), m: Math.floor(t % 3600 / 60), s: t % 60 };
   $$('.spin').forEach(sp => { const i = $('input', sp); if (document.activeElement !== i) i.value = pad(vals[sp.dataset.unit]); });
-  $$('#presets .chip').forEach(b => b.classList.toggle('active', +b.dataset.s * 1000 === T.duration));
-  const st = $('#timerControls .btn.primary'); if (st && T.state === 'idle') st.disabled = !T.duration;
+  $$('#presets .chip').forEach(b => b.classList.toggle('active', b.dataset.routine ? b.dataset.routine === setup.routine : !setup.routine && +b.dataset.s * 1000 === setup.duration));
+  if (state === 'idle') $('#timerControls .primary').disabled = !setup.routine && !setup.duration;
+  renderSteps(Date.now());
+}
+
+// One bar per step, as wide as it is long, filling as it goes.
+let stepsKey = '';
+function renderSteps(now) {
+  const box = $('#steps'), idle = !run && setup.routine;
+  const steps = isRoutine() && run.state !== 'done' ? run.steps : idle ? Runs.ROUTINES[setup.routine].build() : [];
+  const key = steps.map(s => s.kind + s.ms).join();
+  if (key !== stepsKey) {
+    stepsKey = key; box.textContent = ''; box.hidden = !steps.length;
+    for (const s of steps) { const b = h('i', s.kind); b.style.flexGrow = s.ms; b.title = `${stepLabel(s)}, ${fmt(s.ms).main}`; box.append(b); }
+  }
+  if (!steps.length) return;
+  const p = idle ? null : Runs.at(run, now);
+  [...box.children].forEach((b, i) => {
+    const v = !p || i > p.i ? '0%' : i < p.i ? '100%' : (p.into / p.step.ms * 100).toFixed(1) + '%';
+    if (b.dataset.p !== v) { b.dataset.p = v; b.style.setProperty('--p', v); }
+    b.classList.toggle('now', !!p && i === p.i);
+  });
 }
 
 function renderSwUI() {
@@ -684,8 +767,8 @@ function updateLiveLap(now) {
 /* Timer setter: spinners + presets */
 function setDurationFromSpins() {
   const v = u => +($(`.spin[data-unit="${u}"] input`).value || 0);
-  T.duration = (clamp(v('h'), 0, 99) * 3600 + clamp(v('m'), 0, 59) * 60 + clamp(v('s'), 0, 59)) * 1000;
-  Timer.after();
+  const duration = (clamp(v('h'), 0, 99) * 3600 + clamp(v('m'), 0, 59) * 60 + clamp(v('s'), 0, 59)) * 1000;
+  Timer.choose({ duration });
 }
 $$('.spin').forEach(sp => {
   const unit = sp.dataset.unit, step = { h: 3600, m: 60, s: 1 }[unit], max = unit === 'h' ? 99 : 59;
@@ -718,7 +801,13 @@ $$('.spin').forEach(sp => {
 for (const s of PRESETS) {
   const b = h('button', 'chip', s < 3600 ? `${s / 60} min` : `${s / 3600} hr`);
   b.dataset.s = s;
-  b.addEventListener('click', () => { T.duration = s * 1000; Timer.after(); });
+  b.addEventListener('click', () => { Timer.choose({ duration: s * 1000 }); });
+  $('#presets').append(b);
+}
+for (const key in Runs.ROUTINES) {
+  const b = h('button', 'chip routine', ICONS.steps + Runs.ROUTINES[key].name);
+  b.dataset.routine = key; b.title = Runs.ROUTINES[key].note;
+  b.addEventListener('click', () => Timer.choose({ routine: setup.routine === key ? null : key })); // tap again to go back
   $('#presets').append(b);
 }
 
@@ -873,7 +962,7 @@ function setSpan(y) { prefs.lifespan = clamp(Math.round(+y || 80), 1, 130); save
 function syncSettings() {
   $$('#dirCtl button').forEach(b => b.classList.toggle('active', b.dataset.dir === prefs.dir));
   $$('#soundCtl button').forEach(b => b.classList.toggle('active', b.dataset.s === prefs.chime));
-  $('#optSound').checked = prefs.sound;
+  $('#optSound').checked = prefs.sound; $('#optTicks').checked = prefs.ticks;
   $('#optNotify').checked = prefs.notify && canNotify();
   const vol = $('#optVol'); vol.value = prefs.volume; vol.style.setProperty('--v', prefs.volume * 100 + '%');
   $('#volVal').textContent = Math.round(prefs.volume * 100) + '%';
@@ -895,6 +984,7 @@ function syncSettings() {
 $$('#dirCtl button').forEach(b => b.addEventListener('click', () => { prefs.dir = b.dataset.dir; savePrefs(); syncSettings(); }));
 $$('#soundCtl button').forEach(b => b.addEventListener('click', () => { prefs.chime = b.dataset.s; savePrefs(); syncSettings(); chime(true); }));
 $('#optSound').addEventListener('change', e => { prefs.sound = e.target.checked; savePrefs(); });
+$('#optTicks').addEventListener('change', e => { prefs.ticks = e.target.checked; savePrefs(); });
 const NOTIFY_HINT = $('#notifyHint').textContent;
 $('#optNotify').addEventListener('change', async e => {
   let hint = NOTIFY_HINT;
@@ -989,7 +1079,7 @@ addEventListener('keydown', e => {
   if (k === ' ' || k === 'enter') {
     if (e.repeat) { if (!el.closest('.spin')) e.preventDefault(); return; }
     // A finished timer comes first, whatever is on screen or focused.
-    if (k === ' ' && T.state === 'done' && !el.closest('#timerControls')) { e.preventDefault(); Timer.reset(); return; }
+    if (k === ' ' && timerState() === 'done' && !el.closest('#timerControls')) { e.preventDefault(); Timer.reset(); return; }
     if (drawer || el.closest('button, a, input')) return; // let the focused control have it
     e.preventDefault();
     if (mode === 'timer') Timer.toggle(); else if (mode === 'stopwatch') SW.toggle();
@@ -1003,32 +1093,37 @@ addEventListener('keydown', e => {
   else if (k === 's' || k === ',') openDrawer(!drawer);
   else if (drawer) return;
   else if (k === 'l') { if (mode === 'stopwatch') SW.lap(); }
+  else if (k === 'n') { if (mode === 'timer') Timer.skip(); }
+  else if (k === 'b') { if (mode === 'timer') Timer.back(); }
   // Like the on-screen button, a running stopwatch has to be paused before it can be reset.
   else if (k === 'r') { if (mode === 'timer') Timer.reset(); else if (mode === 'stopwatch' && W.state !== 'running') SW.reset(); }
 });
 // Runs after the handlers above, so stopping a locked alarm never makes it sound first.
-for (const type of ['click', 'keydown']) addEventListener(type, () => { if (actx && actx.state !== 'running') actx.resume().catch(() => {}); });
+for (const type of ['click', 'keydown']) addEventListener(type, () => { if (actx ? actx.state !== 'running' : timerState() === 'running') audio(); });
 
 /* ───────────── Loop ───────────── */
 function tick(now) {
-  if (T.state === 'running' && now >= T.endAt) {
-    T.state = 'done'; T.doneAt = T.endAt; saveT(); renderTimerUI();
-    if (now - T.endAt < 60000) startAlarm(); else document.body.classList.add('alerting');
+  if (run && Runs.settle(run, now)) {
+    saveTimer(); renderTimerUI();
+    if (now - run.doneAt < 60000) startAlarm(); else document.body.classList.add('alerting');
   }
+  watchSteps(now);
+  const state = timerState(), p = state === 'running' ? Runs.at(run, now) : null;
   repeatAlarm(now);
-  const urgent = T.state === 'running' && T.endAt - now <= 10000 && prefs.mode === 'timer';
+  // Short steps are nearly all "last ten seconds", so they stay calm.
+  const urgent = !!p && p.left <= 10000 && prefs.mode === 'timer' && (!isRoutine() || p.step.ms >= 60000);
   document.body.classList.toggle('urgent', urgent);
-  document.body.classList.toggle('alerting', T.state === 'done' && prefs.mode === 'timer');
-  const pill = $('#alarmPill'), showPill = T.state === 'done' && (prefs.mode !== 'timer' || document.body.classList.contains('drawer-open'));
+  document.body.classList.toggle('alerting', state === 'done' && prefs.mode === 'timer');
+  const pill = $('#alarmPill'), showPill = state === 'done' && (prefs.mode !== 'timer' || document.body.classList.contains('drawer-open'));
   if (pill.hidden === showPill) pill.hidden = !showPill;
-  if (showPill) { const over = '+' + fmt(now - T.doneAt).main; if ($('#alarmOver').textContent !== over) $('#alarmOver').textContent = over; }
+  if (showPill) { const over = '+' + fmt(now - run.doneAt).main; if ($('#alarmOver').textContent !== over) $('#alarmOver').textContent = over; }
   // A refresh can leave sound locked until the next tap, so don't offer one while a timer needs it.
-  const showUpd = updateReady && T.state !== 'running' && T.state !== 'done', upd = $('#updatePill');
+  const showUpd = updateReady && state !== 'running' && state !== 'done', upd = $('#updatePill');
   if (upd.hidden === showUpd) upd.hidden = !showUpd;
   // Title
   let title = 'Chrono';
-  if (T.state === 'done') title = "⏰ Time's up · Chrono";
-  else if (T.state === 'running' && prefs.mode === 'timer') title = `${fmt(Math.ceil((T.endAt - now) / 1000) * 1000).main} · Timer`;
+  if (state === 'done') title = "⏰ Time's up · Chrono";
+  else if (p && prefs.mode === 'timer') title = `${fmt(Math.ceil(p.left / 1000) * 1000).main} · ${p.step.name || 'Timer'}`;
   else if (W.state === 'running' && prefs.mode === 'stopwatch') title = `${fmt(swElapsed(now)).main} · Stopwatch`;
   else if (prefs.mode === 'clock') title = clockStr(new Date(now));
   else if (prefs.mode === 'life') title = `${Math.max(0, Math.floor(life(now).rem / 1000)).toLocaleString('en-US')} s · Life`;
@@ -1045,6 +1140,7 @@ function frame() {
     if (capLabel.textContent !== m.label) capLabel.textContent = m.label;
     if (capSub.textContent !== m.sub) capSub.textContent = m.sub;
   }
+  if (prefs.mode === 'timer') renderSteps(now);
   if (prefs.mode === 'stopwatch') updateLiveLap(now);
   if (prefs.mode === 'clock') renderWorld(now);
   if (prefs.mode === 'life') renderLife(now);
@@ -1092,12 +1188,12 @@ if (ios && !navigator.standalone) {
 // Every open tab follows the same timer, stopwatch and settings; only the mode on screen is its own.
 addEventListener('storage', e => {
   if (e.key === null || (e.key.startsWith('chrono:') && e.newValue === null)) return location.reload(); // reset elsewhere
-  if (e.key === 'chrono:timer') {
-    const was = T.state;
-    Object.assign(T, store.get('timer', {}));
-    if (T.state !== 'done') stopAlarm();
-    else if (was !== 'done' && Date.now() - T.doneAt < 60000) startAlarm();
-    renderTimerUI(); syncWake(); syncBeat();
+  if (e.key === 'chrono:runs' || e.key === 'chrono:setup') {
+    const was = timerState();
+    loadTimer();
+    if (timerState() !== 'done') { if (was === 'done') stopAlarm(); else silence(); }
+    else if (was !== 'done' && Date.now() - run.doneAt < 60000) startAlarm();
+    Timer.sync(); syncBeat();
   } else if (e.key === 'chrono:sw') {
     Object.assign(W, store.get('sw', {})); renderSwUI(); syncWake();
   } else if (e.key === 'chrono:prefs') {
@@ -1117,7 +1213,7 @@ setInterval(bgTick, 500);
 // A worker's timers aren't held back like that, so it keeps the beat while a timer is on.
 let beat = null;
 function syncBeat() {
-  const want = document.hidden && (T.state === 'running' || (T.state === 'done' && chimeCount > 0));
+  const want = document.hidden && (timerState() === 'running' || (timerState() === 'done' && chimeCount > 0));
   if (want && !beat) {
     try {
       const url = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 250)'], { type: 'text/javascript' }));
@@ -1129,7 +1225,8 @@ function syncBeat() {
 document.addEventListener('visibilitychange', () => { syncBeat(); if (!document.hidden) { syncWake(); mountFace(); } });
 
 /* ───────────── Boot ───────────── */
-if (T.state === 'done' && Date.now() - T.doneAt < 60000) startAlarm(); // refreshed mid-alarm
+if (run) seenStep = Runs.at(run, Date.now()).i; // no cue for a step already under way
+if (timerState() === 'done' && Date.now() - run.doneAt < 60000) startAlarm(); // refreshed mid-alarm
 setTheme(prefs.theme);
 syncSettings();
 renderTimerUI();

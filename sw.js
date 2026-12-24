@@ -6,12 +6,15 @@
 //
 // Adding a file the app needs? List it here, or it won't work offline.
 const FILES = [
-  './', 'app.js', 'styles.css', 'manifest.webmanifest',
+  './', 'runs.js', 'app.js', 'styles.css', 'manifest.webmanifest',
   'fonts/inter-latin.woff2', 'fonts/inter-latin-ext.woff2', 'fonts/instrument-serif-latin.woff2',
   'fonts/instrument-serif-latin-ext.woff2', 'fonts/jetbrains-mono-latin.woff2',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png',
 ];
-const PREFIX = 'chrono-copy-', DONE = 'copy-complete';
+// Each file list gets its own storage. While an update installs, the script it replaces is still
+// running and may save a copy of its own; sharing storage would let that wipe out the newer one.
+const LIST_ID = FILES.join().split('').reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36);
+const PREFIX = `chrono-app-${LIST_ID}-`, DONE = 'copy-complete';
 const url = f => new URL(f, self.registration.scope).href;
 
 // The newest complete copy. One left half-written (tab closed, connection lost) has no marker.
@@ -56,17 +59,18 @@ const check = () => checking ||= refresh().catch(() => false).finally(() => { ch
 
 self.addEventListener('install', e => {
   self.skipWaiting();
-  // Leave an existing copy to the check, which also tells open pages about it.
+  // Fails, and is retried later, unless a complete copy is saved. An existing one is left to the check.
   e.waitUntil(current().then(c => c || refresh()));
 });
-self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 
-self.addEventListener('message', e => {
-  if (e.data !== 'check') return;
-  e.waitUntil(check().then(async changed => {
-    if (changed) for (const c of await self.clients.matchAll()) c.postMessage('updated');
-  }));
-});
+const tell = async () => { for (const c of await self.clients.matchAll()) c.postMessage('updated'); };
+self.addEventListener('activate', e => e.waitUntil((async () => {
+  const older = (await caches.keys()).filter(n => n.startsWith('chrono-') && !n.startsWith(PREFIX));
+  await Promise.all(older.map(n => caches.delete(n)));
+  await self.clients.claim();
+  if (older.length) await tell(); // open pages came from the older copy
+})()));
+self.addEventListener('message', e => { if (e.data === 'check') e.waitUntil(check().then(changed => changed && tell())); });
 
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
