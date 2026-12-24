@@ -9,6 +9,7 @@ A timer, stopwatch, clock and life countdown that are nice to look at. Plain HTM
 ## Modes
 
 - **Timer**: counts down, or up to a target. Set it with spinners (scroll, arrow keys or type) or one-tap presets. Add a minute while it runs. When it hits zero it plays a bell chime and keeps counting overtime (`+00:12`) until you stop it. The last 10 seconds turn red.
+- **Intervals**: Pomodoro (4 × 25/5 with a 15 minute long break) and Tabata (8 × 20 s/10 s), next to the timer presets. A strip shows every step, a short cue marks each change, and you can pause, skip or go back.
 - **Stopwatch**: centisecond precision and laps, each with a bar graph. The fastest lap is marked green and the slowest red.
 - **Clock**: 12 or 24 hour, seconds on or off (the colon blinks when they're off), and world clocks for up to 12 cities showing the day and time offset.
 - **Life**: seconds left until a chosen age (80 by default), counting down live. Below it are one square per year of your life (lived, current, ahead) and real-world numbers: summers, full moons, weekends, sunrises, hours and seconds left. Set your birthday and lifespan in Settings. Not morbid, just perspective.
@@ -36,6 +37,7 @@ Aurora · Ember · Glacier · Verdant · Mono · Paper (light)
 |---|---|
 | `Space` | Start / pause (stops the alarm too, from any mode) |
 | `L` | Lap |
+| `B` `N` | Back / next step of an interval |
 | `R` | Reset (pause the stopwatch first) |
 | `1` `2` `3` `4` | Timer / Stopwatch / Clock / Life |
 | `←` `→` | Previous / next face |
@@ -60,5 +62,7 @@ python -m http.server 5173
 ```
 
 Offline mode is off on `localhost` so your edits always show; open `http://localhost:5173/?sw` to try it. If you add a file the app needs, list it in `sw.js`.
+
+The timer engine (`runs.js`) has tests that need nothing installed: `node --test`.
 
 The bundled fonts are under the SIL Open Font License (`fonts/LICENSE.txt`).

@@ -60,6 +60,7 @@
         </div>
         <div class="presets" id="presets"></div>
       </div>
+      <div class="steps" id="steps" aria-hidden="true" hidden></div>
       <div class="controls" id="timerControls"></div>
     </div>
 
@@ -119,7 +120,8 @@
         <div class="row"><div class="lbl">Direction<small>Show time left, or time elapsed</small></div>
           <div class="seg-ctl" id="dirCtl"><button data-dir="down">Down</button><button data-dir="up">Up</button></div></div>
         <label class="row"><div class="lbl">Chime when done<small>Repeats until you stop it (up to 6 times)</small></div><input type="checkbox" class="switch" id="optSound"></label>
-        <label class="row"><div class="lbl">Desktop notification<small id="notifyHint">When a timer ends and you're elsewhere</small></div><input type="checkbox" class="switch" id="optNotify"></label>
+        <label class="row"><div class="lbl">Countdown ticks<small>Last 3 seconds of short interval steps</small></div><input type="checkbox" class="switch" id="optTicks"></label>
+        <label class="row"><div class="lbl">Desktop notification<small id="notifyHint">When a timer or interval ends and you're elsewhere</small></div><input type="checkbox" class="switch" id="optNotify"></label>
         <div class="row"><div class="lbl">Sound</div>
           <div class="seg-ctl" id="soundCtl"><button data-s="bell">Bell</button><button data-s="marimba">Marimba</button><button data-s="digital">Digital</button></div></div>
         <div class="row vol-row">
@@ -158,6 +160,7 @@
         <div><kbd>Space</kbd>Start / pause</div><div><kbd>L</kbd>Lap</div>
         <div><kbd>R</kbd>Reset</div><div><kbd>1</kbd>–<kbd>4</kbd>Modes</div>
         <div><kbd>←</kbd><kbd>→</kbd>Face</div><div><kbd>T</kbd>Theme</div>
+        <div><kbd>B</kbd><kbd>N</kbd>Interval step</div>
         <div><kbd>F</kbd>Fullscreen</div><div><kbd>S</kbd>Settings</div>
       </div>
     </section>
@@ -174,6 +177,7 @@
   </div>
 </aside>
 
+<script src="runs.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

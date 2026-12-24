@@ -176,6 +176,17 @@ body.alerting .btn.primary { background: var(--alert); color: #fff; }
 .spin-colon { font: 200 34px var(--font); color: var(--muted); margin-top: -18px; }
 .presets, .quick { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 620px; }
 .chip { padding: 8px 14px; border-radius: 999px; font-size: 13px; background: var(--surface); border: 1px solid var(--line); color: var(--ink); transition: all .2s; }
+.chip.routine { display: inline-flex; align-items: center; gap: 6px; }
+.chip.routine svg { width: 16px; height: 16px; opacity: .7; }
+.setter.routine .spins { display: none; }
+.steps { display: flex; gap: 4px; width: min(560px, 100%); }
+.steps[hidden] { display: none; }
+.steps i { flex: 1 1 0; min-width: 4px; height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--fill) var(--p, 0%), var(--track) var(--p, 0%)); --fill: var(--accent); }
+.steps i.rest { --fill: var(--accent2); }
+.steps i.ready { --fill: var(--muted); }
+.steps i.now { box-shadow: 0 0 0 1.5px var(--line); }
+.btn.ico { padding: 0; width: 54px; }
+.btn.ico span { display: none; }
 .chip:hover { background: var(--surface2); }
 .chip.active { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 
@@ -451,9 +462,17 @@ body.alerting .halo-digits, body.alerting .roll-row, body.urgent .halo-digits, b
   .hints { display: none; }
   .lap { grid-template-columns: 54px 1fr 90px 90px; font-size: 14px; }
   .btn { height: 50px; padding: 0 18px; }
+  .btn.ico { width: 50px; min-width: 44px; padding: 0; }
+  .controls.many { gap: 10px; }
+  .controls.many .primary { width: 60px; padding: 0; }
+  .controls.many .primary span { display: none; }
   .btn.primary { height: 60px; padding: 0 28px; }
   .city { min-width: 140px; }
   .alarm-pill, .update-pill { top: 118px; }
+}
+@media (max-width: 350px) {
+  .controls.many { gap: 6px; }
+  .btn.ico { width: 44px; }
 }
 /* Short and wide (a phone on its side): face on the left, controls on the right. */
 @media (max-height: 560px) and (min-width: 560px) {
@@ -471,6 +490,10 @@ body.alerting .halo-digits, body.alerting .roll-row, body.urgent .halo-digits, b
   .controls { min-height: 0; }
   .btn { height: 44px; }
   .btn.primary { height: 48px; }
+  .btn.ico { width: 44px; min-width: 40px; padding: 0; }
+  .controls.many { gap: 8px; }
+  .controls.many .primary { width: 60px; padding: 0; }
+  .controls.many .primary span { display: none; }
   .laps { max-height: none; }
   .life-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 100%; }
   .stat { min-width: 0; padding: 7px 4px; }
@@ -479,7 +502,8 @@ body.alerting .halo-digits, body.alerting .roll-row, body.urgent .halo-digits, b
 }
 @media (max-height: 350px) and (min-width: 560px) {
   .spin label { display: none; }
-  .chip { padding: 4px 10px; }
+  .presets { gap: 5px; }
+  .chip { padding: 3px 8px; font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
