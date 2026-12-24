@@ -47,6 +47,7 @@ Aurora · Ember · Glacier · Verdant · Mono · Paper (light)
 
 - Running timers and stopwatches survive a page refresh (saved in `localStorage`), and open tabs stay in sync.
 - The tab title shows the live time, and the alarm rings on time in a background tab. Desktop notifications are optional (Settings).
+- Installable as an app, and works offline. Use Install in Settings, or Share → Add to Home Screen on iPhone and iPad. When you push a change, installed copies fetch it next time they open and offer a refresh.
 - The screen stays awake while a timer is running (Wake Lock API).
 - Respects `prefers-reduced-motion`.
 
@@ -57,3 +58,7 @@ Open `index.html`, or serve the folder:
 ```bash
 python -m http.server 5173
 ```
+
+Offline mode is off on `localhost` so your edits always show; open `http://localhost:5173/?sw` to try it. If you add a file the app needs, list it in `sw.js`.
+
+The bundled fonts are under the SIL Open Font License (`fonts/LICENSE.txt`).
