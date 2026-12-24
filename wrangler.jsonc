@@ -1,0 +1,7 @@
+{
+  // Lets Cloudflare build previews of branches. Production can work this out by itself; branch builds can't.
+  "name": "chrono",
+  "compatibility_date": "2026-12-04",
+  "observability": { "enabled": true },
+  "assets": { "directory": "." }
+}
