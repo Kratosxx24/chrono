@@ -6,3 +6,4 @@ LICENSE
 README.md
 node_modules
 wrangler.jsonc
+tests
