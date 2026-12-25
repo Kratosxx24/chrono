@@ -12,7 +12,7 @@ A timer, stopwatch, clock and life countdown that are nice to look at. Plain HTM
 - **Intervals**: Pomodoro (4 × 25/5 with a 15 minute long break) and Tabata (8 × 20 s/10 s), next to the timer presets. A strip shows every step, a short cue marks each change, and you can pause, skip or go back.
 - **Stopwatch**: centisecond precision and laps, each with a bar graph. The fastest lap is marked green and the slowest red.
 - **Clock**: 12 or 24 hour, seconds on or off (the colon blinks when they're off), and world clocks for up to 12 cities showing the day and time offset.
-- **Life**: seconds left until a chosen age (80 by default), counting down live. Below it are one square per year of your life (lived, current, ahead) and real-world numbers: summers, full moons, weekends, sunrises, hours and seconds left. Set your birthday and lifespan in Settings. Not morbid, just perspective.
+- **Life**: seconds left until a chosen age (80 by default), counting down live. Below it are one square per year of your life (lived, current, ahead) and real-world numbers: summers, full moons, weekends, sunrises, hours and seconds left. It asks for your birthday the first time (kept on your device); change it or the lifespan in Settings. Not morbid, just perspective.
 
 ## Faces
 
@@ -47,7 +47,7 @@ Aurora · Ember · Glacier · Verdant · Mono · Paper (light)
 
 ## More
 
-- Running timers and stopwatches survive a page refresh (saved in `localStorage`), and open tabs stay in sync.
+- Running timers and stopwatches survive a page refresh (saved in `localStorage`), and open tabs stay in sync, with only one of them sounding the alarm.
 - The tab title shows the live time, and the alarm rings on time in a background tab. Desktop notifications are optional (Settings).
 - Installable as an app, and works offline. Use Install in Settings, or Share → Add to Home Screen on iPhone and iPad. When you push a change, installed copies fetch it next time they open and offer a refresh.
 - The screen stays awake while a timer is running (Wake Lock API).

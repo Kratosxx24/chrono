@@ -4,6 +4,8 @@
 /* ───────────── Helpers ───────────── */
 const $ = (q, r = document) => r.querySelector(q);
 const $$ = (q, r = document) => [...r.querySelectorAll(q)];
+// Shows which option is picked, to the eye and to screen readers.
+const mark = (b, on, cls = 'active') => { b.classList.toggle(cls, on); b.setAttribute('aria-pressed', on); };
 const h = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
 const NS = 'http://www.w3.org/2000/svg';
 const sv = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.append(e); return e; };
@@ -32,7 +34,7 @@ const CITIES = [
 const PRESETS = [60, 180, 300, 600, 900, 1500, 1800, 2700, 3600];
 
 const PREF_DEFAULTS = {
-  mode: 'timer', theme: 'aurora', birth: '2000-01-01', lifespan: 80,
+  mode: 'timer', theme: 'aurora', birth: null, lifespan: 80,
   h24: false, seconds: true, dir: 'down', sound: true, ticks: true, notify: false, volume: .7, chime: 'bell',
   cities: ['America/New_York', 'Europe/London', 'Asia/Tokyo', 'Australia/Sydney'],
 };
@@ -44,8 +46,9 @@ function cleanPrefs(saved) {
   for (const m in FACE_DEFAULTS) p.faces[m] = FACES.includes(faces[m]) ? faces[m] : FACE_DEFAULTS[m];
   if (!(p.mode in FACE_DEFAULTS)) p.mode = PREF_DEFAULTS.mode;
   if (!THEMES.some(t => t[0] === p.theme)) p.theme = PREF_DEFAULTS.theme;
-  if (!/^\d{4}-\d\d-\d\d$/.test(p.birth)) p.birth = PREF_DEFAULTS.birth;
-  if (!(p.lifespan >= 1 && p.lifespan <= 130)) p.lifespan = PREF_DEFAULTS.lifespan;
+  if (!/^\d{4}-\d\d-\d\d$/.test(p.birth) || Number.isNaN(Date.parse(p.birth))) p.birth = PREF_DEFAULTS.birth;
+  if (!(Number.isInteger(p.lifespan) && p.lifespan >= 1 && p.lifespan <= 130)) p.lifespan = PREF_DEFAULTS.lifespan;
+  if (!(typeof p.volume === 'number' && p.volume >= 0 && p.volume <= 1)) p.volume = PREF_DEFAULTS.volume;
   if (!Array.isArray(p.cities)) p.cities = PREF_DEFAULTS.cities;
   return p;
 }
@@ -69,7 +72,12 @@ const saveTimer = () => { store.set('setup', setup); store.set('runs', { v: 1, l
 loadTimer(); saveTimer();
 const timerState = () => run ? run.state : 'idle';
 const isRoutine = () => !!run && run.steps.length > 1;
-const W = Object.assign({ state: 'idle', startAt: 0, acc: 0, laps: [] }, store.get('sw', {}));
+function loadSw() {
+  const s = store.get('sw', null), num = Number.isFinite;
+  const ok = s && ['idle', 'running', 'paused'].includes(s.state) && num(s.startAt) && num(s.acc) && Array.isArray(s.laps) && s.laps.every(num);
+  return ok ? s : { state: 'idle', startAt: 0, acc: 0, laps: [] };
+}
+const W = loadSw();
 const saveW = () => store.set('sw', W);
 
 /* ───────────── Formatting ───────────── */
@@ -88,7 +96,7 @@ const clockStr = (d, secs = false) => {
 /* ───────────── Model ───────────── */
 const DAY = 864e5, YEAR = 365.2425 * DAY;
 function life(now) {
-  const [y, mo, d] = (prefs.birth || '2000-01-01').split('-').map(Number);
+  const [y, mo, d] = prefs.birth.split('-').map(Number);
   const birth = new Date(y, mo - 1, d).getTime();
   const end = new Date(y + prefs.lifespan, mo - 1, d).getTime();
   // Count from real birthdays: an average year length drifts by up to a day.
@@ -124,6 +132,7 @@ function model(now, mode = prefs.mode) {
     return { mode, main: fmt(shown).main, frac: '', remFrac: rem / dur, progress: down ? rem / dur : 1 - rem / dur, label, sub };
   }
   if (mode === 'life') {
+    if (!prefs.birth) return { mode, main: '0,000,000,000', frac: '', progress: 0, remFrac: 0, label: 'Your life in seconds', sub: 'Add your birthday to begin' };
     const L = life(now);
     const secs = Math.floor(Math.abs(L.rem) / 1000).toLocaleString('en-US');
     return {
@@ -533,6 +542,17 @@ function marimba(t0, f, vol) {
     o.connect(g).connect(master); o.start(t0); o.stop(t0 + dur + .05);
   }
 }
+// With Chrono open in several tabs, only one makes each sound. The tab that gets there first holds
+// a lock for about as long as the sound lasts; `play` never runs in the others.
+let endTurn = null;
+function solo(ms, play) {
+  if (endTurn || !navigator.locks) return play();
+  navigator.locks.request('chrono-sound', { ifAvailable: true }, lock => {
+    if (!lock) return;
+    play();
+    return new Promise(done => { endTurn = () => { endTurn = null; clearTimeout(t); done(); }; const t = setTimeout(() => endTurn?.(), ms); });
+  }).catch(() => {});
+}
 let chimeWaiting = false;
 function chime(force) {
   if (!prefs.sound && !force) return;
@@ -545,7 +565,10 @@ function chime(force) {
     a.resume().then(() => { chimeWaiting = false; if (force || timerState() === 'done') chime(force); }, () => { chimeWaiting = false; });
     return;
   }
-  const t = a.currentTime + .05, v = prefs.volume;
+  if (force) ring(); else solo(3000, () => { if (timerState() === 'done') ring(); });
+}
+function ring() {
+  const t = audio().currentTime + .05, v = prefs.volume;
   if (prefs.chime === 'digital') [0, .16, .32, .48].forEach(d => { beep(t + d, 2093, .08, v * .07, 'square'); beep(t + .8 + d, 2093, .08, v * .07, 'square'); });
   else if (prefs.chime === 'marimba') [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5].forEach((f, i) => marimba(t + i * .13 + (i > 3 ? .12 : 0), f, v * .5));
   else [880, 1108.73, 1318.51, 1760].forEach((f, i) => bell(t + i * .22, f, v * .22 * (i === 3 ? 1.2 : 1)));
@@ -563,7 +586,7 @@ function repeatAlarm(now) {
   chime(); nextChime = now + 4000;
 }
 // Cuts whatever is sounding or scheduled.
-function silence() { if (master) { master.disconnect(); master = null; } }
+function silence() { endTurn?.(); if (master) { master.disconnect(); master = null; } }
 function stopAlarm() {
   chimeCount = 0; document.body.classList.remove('alerting');
   silence();
@@ -602,27 +625,37 @@ function watchSteps(now) {
   if (p.i !== seenStep) {
     // One cue, however many steps went by while the computer slept.
     seenStep = p.i;
-    if (prefs.sound && audio()?.state === 'running') (STEP_NOTES[p.step.kind] || STEP_NOTES.rest).forEach((f, i) => marimba(actx.currentTime + .03 + i * .15, f, prefs.volume * .7));
+    if (prefs.sound && audio()?.state === 'running') solo(1000, () => { audio(); (STEP_NOTES[p.step.kind] || STEP_NOTES.rest).forEach((f, i) => marimba(actx.currentTime + .03 + i * .15, f, prefs.volume * .7)); });
     if (away() && p.step.ms >= 60000) notify(p.step.name, fmt(p.step.ms).main + (p.next ? `, then ${p.next.name.toLowerCase()}` : ', last step'));
   }
   // Ticks for the last three seconds go on the audio clock, so they land exactly.
   if (prefs.sound && prefs.ticks && p.step.ms <= 120000 && p.left <= 3300 && tickedStep !== p.i) {
     tickedStep = p.i;
-    if (audio()?.state === 'running') for (const n of [3, 2, 1]) {
-      const wait = (p.left - n * 1000) / 1000;
-      if (wait > -.05) beep(actx.currentTime + Math.max(0, wait), 880, .07, prefs.volume * .16, 'sine');
-    }
+    if (audio()?.state === 'running') solo(3300, () => {
+      if (timerState() !== 'running' || tickedStep !== p.i) return; // paused or skipped meanwhile
+      audio();
+      const left = p.left - (Date.now() - now);
+      for (const n of [3, 2, 1]) {
+        const wait = (left - n * 1000) / 1000;
+        if (wait > -.05) beep(actx.currentTime + Math.max(0, wait), 880, .07, prefs.volume * .16, 'sine');
+      }
+    });
   }
 }
 
 /* ───────────── Wake lock ───────────── */
-let wake = null;
+let wake = null, wakeBusy = false;
 async function syncWake() {
-  const want = timerState() === 'running' || W.state === 'running' || prefs.mode === 'clock' || prefs.mode === 'life';
+  if (wakeBusy || !('wakeLock' in navigator)) return; // the call under way looks again before it ends
+  wakeBusy = true;
+  const want = () => !document.hidden && (timerState() === 'running' || W.state === 'running' || prefs.mode === 'clock' || prefs.mode === 'life');
   try {
-    if (want && !wake && 'wakeLock' in navigator && !document.hidden) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
-    else if (!want && wake) { await wake.release(); wake = null; }
-  } catch {}
+    while (want() !== !!wake) {
+      if (wake) { const w = wake; wake = null; await w.release(); }
+      else { const w = await navigator.wakeLock.request('screen'); wake = w; w.addEventListener('release', () => { if (wake === w) wake = null; }); }
+    }
+  } catch {} // refused, on low battery say
+  wakeBusy = false;
 }
 
 /* ───────────── Timer actions ───────────── */
@@ -704,11 +737,14 @@ function renderTimerUI() {
   $('#setter').classList.toggle('routine', !!setup.routine);
   const t = Math.round(setup.duration / 1000);
   const vals = { h: Math.floor(t / 3600), m: Math.floor(t % 3600 / 60), s: t % 60 };
-  $$('.spin').forEach(sp => { const i = $('input', sp); if (document.activeElement !== i) i.value = pad(vals[sp.dataset.unit]); });
-  $$('#presets .chip').forEach(b => b.classList.toggle('active', b.dataset.routine ? b.dataset.routine === setup.routine : !setup.routine && +b.dataset.s * 1000 === setup.duration));
+  // Left alone while one is being typed in, or a carried hour would be counted twice.
+  if (!document.activeElement?.matches('.spin input')) showSpins(vals);
+  $$('#presets .chip').forEach(b => mark(b, b.dataset.routine ? b.dataset.routine === setup.routine : !setup.routine && +b.dataset.s * 1000 === setup.duration));
   if (state === 'idle') $('#timerControls .primary').disabled = !setup.routine && !setup.duration;
   renderSteps(Date.now());
 }
+
+const showSpins = vals => $$('.spin').forEach(sp => { $('input', sp).value = pad(vals[sp.dataset.unit]); });
 
 // One bar per step, as wide as it is long, filling as it goes.
 let stepsKey = '';
@@ -767,11 +803,11 @@ function updateLiveLap(now) {
 /* Timer setter: spinners + presets */
 function setDurationFromSpins() {
   const v = u => +($(`.spin[data-unit="${u}"] input`).value || 0);
-  const duration = (clamp(v('h'), 0, 99) * 3600 + clamp(v('m'), 0, 59) * 60 + clamp(v('s'), 0, 59)) * 1000;
-  Timer.choose({ duration });
+  // Typing 90 minutes means an hour and a half, so anything over 59 carries.
+  Timer.choose({ duration: Math.min(v('h') * 3600 + v('m') * 60 + v('s'), 99 * 3600 + 3599) * 1000 });
 }
 $$('.spin').forEach(sp => {
-  const unit = sp.dataset.unit, step = { h: 3600, m: 60, s: 1 }[unit], max = unit === 'h' ? 99 : 59;
+  const max = sp.dataset.unit === 'h' ? 99 : 59;
   const input = $('input', sp);
   const bump = d => {
     const cur = +input.value || 0;
@@ -787,16 +823,23 @@ $$('.spin').forEach(sp => {
     b.addEventListener('click', e => { if (!e.detail) bump(d); }); // keyboard and screen readers
     b.addEventListener('pointerup', release); b.addEventListener('pointerleave', release);
   }
-  sp.addEventListener('wheel', e => { e.preventDefault(); bump(e.deltaY < 0 ? 1 : -1); }, { passive: false });
+  // A mouse sends one big step per notch, a trackpad a stream of tiny ones that have to add up.
+  let rolled = 0;
+  sp.addEventListener('wheel', e => {
+    if (Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    const d = e.deltaY * (e.deltaMode ? 40 : 1);
+    rolled = rolled * d < 0 ? d : rolled + d;
+    if (Math.abs(rolled) >= 50) { bump(rolled < 0 ? 1 : -1); rolled = 0; }
+  }, { passive: false });
   input.addEventListener('input', () => { input.value = input.value.replace(/\D/g, '').slice(0, 2); setDurationFromSpins(); });
-  input.addEventListener('change', setDurationFromSpins);
+  input.addEventListener('blur', () => renderTimerUI()); // shows 90 min as 1:30
   input.addEventListener('keydown', e => {
     if (e.key === 'ArrowUp') { e.preventDefault(); bump(1); }
     if (e.key === 'ArrowDown') { e.preventDefault(); bump(-1); }
-    if (e.key === 'Enter') { input.blur(); setDurationFromSpins(); Timer.start(); }
+    if (e.key === 'Enter') { input.blur(); Timer.start(); }
   });
   input.addEventListener('focus', () => input.select());
-  void step;
 });
 for (const s of PRESETS) {
   const b = h('button', 'chip', s < 3600 ? `${s / 60} min` : `${s / 3600} hr`);
@@ -838,6 +881,8 @@ function renderWorld(now) {
 /* Life: a year grid plus the numbers that give it scale */
 let lifeKey = '';
 function renderLife(now) {
+  $('#lifeSetup').hidden = !!prefs.birth; $('#lifeData').hidden = !prefs.birth;
+  if (!prefs.birth) return;
   const L = life(now), key = prefs.birth + prefs.lifespan + Math.floor(now / 1000);
   if (key === lifeKey) return; lifeKey = key;
   const grid = $('#lifeYears');
@@ -864,7 +909,7 @@ function renderLife(now) {
 /* ───────────── Mode / face / theme ───────────── */
 function setMode(mode) {
   prefs.mode = mode; savePrefs();
-  $$('#modes button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+  $$('#modes button').forEach(b => mark(b, b.dataset.mode === mode));
   $$('.panel').forEach(p => p.classList.toggle('active', p.dataset.for === mode));
   moveInd();
   mountFace(); syncWake();
@@ -883,7 +928,7 @@ function setTheme(id) {
 function paintTheme() {
   const id = prefs.theme;
   document.body.dataset.theme = id;
-  $$('.theme-opt').forEach(b => b.classList.toggle('active', b.dataset.theme === id));
+  $$('.theme-opt').forEach(b => mark(b, b.dataset.theme === id));
   const meta = document.querySelector('meta[name=theme-color]') || document.head.appendChild(Object.assign(document.createElement('meta'), { name: 'theme-color' }));
   meta.content = getComputedStyle(document.body).getPropertyValue('--bg').trim();
 }
@@ -902,8 +947,8 @@ for (const id of FACES) {
   $('#faceGrid').append(b);
 }
 function renderFaceGrid() {
-  $$('#faceModeCtl button').forEach(b => b.classList.toggle('active', b.dataset.m === faceEdit));
-  $$('.face-opt').forEach(b => b.classList.toggle('active', b.dataset.face === prefs.faces[faceEdit]));
+  $$('#faceModeCtl button').forEach(b => mark(b, b.dataset.m === faceEdit));
+  $$('.face-opt').forEach(b => mark(b, b.dataset.face === prefs.faces[faceEdit]));
   if (previewMode !== faceEdit && document.body.classList.contains('drawer-open')) renderFacePreviews();
 }
 // Each tile holds a real, frozen miniature of the face showing the selected mode.
@@ -960,21 +1005,22 @@ for (const y of [70, 80, 90, 100]) {
 function setSpan(y) { prefs.lifespan = clamp(Math.round(+y || 80), 1, 130); savePrefs(); lifeKey = ''; syncSettings(); }
 
 function syncSettings() {
-  $$('#dirCtl button').forEach(b => b.classList.toggle('active', b.dataset.dir === prefs.dir));
-  $$('#soundCtl button').forEach(b => b.classList.toggle('active', b.dataset.s === prefs.chime));
+  $$('#dirCtl button').forEach(b => mark(b, b.dataset.dir === prefs.dir));
+  $$('#soundCtl button').forEach(b => mark(b, b.dataset.s === prefs.chime));
   $('#optSound').checked = prefs.sound; $('#optTicks').checked = prefs.ticks;
   $('#optNotify').checked = prefs.notify && canNotify();
   const vol = $('#optVol'); vol.value = prefs.volume; vol.style.setProperty('--v', prefs.volume * 100 + '%');
   $('#volVal').textContent = Math.round(prefs.volume * 100) + '%';
   $('#opt24').checked = prefs.h24; $('#optSec').checked = prefs.seconds;
   $('#h24Hint').textContent = prefs.h24 ? '14:30, not 2:30 PM' : '2:30 PM, not 14:30';
-  $('#q24').classList.toggle('active', prefs.h24); $('#qSec').classList.toggle('active', prefs.seconds);
-  $$('.city-chip').forEach(b => b.classList.toggle('on', prefs.cities.includes(b.dataset.tz)));
+  mark($('#q24'), prefs.h24); mark($('#qSec'), prefs.seconds);
+  $$('.city-chip').forEach(b => mark(b, prefs.cities.includes(b.dataset.tz), 'on'));
   $('#cityCount').textContent = `${prefs.cities.length} of ${CITIES.length} shown`;
   $('#world').dataset.key = '';
-  if (document.activeElement !== $('#optBirth')) $('#optBirth').value = prefs.birth;
+  if (document.activeElement !== $('#optBirth')) $('#optBirth').value = prefs.birth || '';
   if (document.activeElement !== $('#optSpan')) $('#optSpan').value = prefs.lifespan;
-  $$('#spanPresets .chip').forEach(b => b.classList.toggle('active', +b.dataset.y === prefs.lifespan));
+  $$('#spanPresets .chip').forEach(b => mark(b, +b.dataset.y === prefs.lifespan));
+  if (!prefs.birth) { $('#lifeNote').textContent = 'Add your birthday to start the countdown. It stays on this device.'; return; }
   const L = life(Date.now());
   const when = new Date(L.end).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
   $('#lifeNote').innerHTML = L.rem > 0
@@ -1006,11 +1052,15 @@ const toggleSec = () => { prefs.seconds = !prefs.seconds; savePrefs(); syncSetti
 $('#opt24').addEventListener('change', toggle24); $('#q24').addEventListener('click', toggle24);
 $('#optSec').addEventListener('change', toggleSec); $('#qSec').addEventListener('click', toggleSec);
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-$('#optBirth').addEventListener('change', e => {
-  const v = e.target.value; if (!v) return;
-  if (v < '1900-01-01' || v > today()) { $('#lifeNote').textContent = 'Pick a birthday between 1900 and today.'; return; }
+// Both birthday fields end here. False if the date can't be used.
+function setBirth(v) {
+  if (!v || v < '1900-01-01' || v > today()) return false;
   prefs.birth = v; savePrefs(); lifeKey = ''; syncSettings();
-});
+  return true;
+}
+const BIRTH_ERROR = 'Pick a birthday between 1900 and today.';
+$('#optBirth').addEventListener('change', e => { if (e.target.value && !setBirth(e.target.value)) $('#lifeNote').textContent = BIRTH_ERROR; });
+$('#lifeSetup').addEventListener('submit', e => { e.preventDefault(); $('#lifeSetupNote').textContent = setBirth($('#firstBirth').value) ? '' : BIRTH_ERROR; });
 $('#optBirth').addEventListener('blur', () => setTimeout(syncSettings)); // drop a rejected date
 $('#optSpan').addEventListener('change', e => setSpan(e.target.value));
 $('#optSpan').addEventListener('keydown', e => {
@@ -1126,7 +1176,7 @@ function tick(now) {
   else if (p && prefs.mode === 'timer') title = `${fmt(Math.ceil(p.left / 1000) * 1000).main} · ${p.step.name || 'Timer'}`;
   else if (W.state === 'running' && prefs.mode === 'stopwatch') title = `${fmt(swElapsed(now)).main} · Stopwatch`;
   else if (prefs.mode === 'clock') title = clockStr(new Date(now));
-  else if (prefs.mode === 'life') title = `${Math.max(0, Math.floor(life(now).rem / 1000)).toLocaleString('en-US')} s · Life`;
+  else if (prefs.mode === 'life' && prefs.birth) title = `${Math.max(0, Math.floor(life(now).rem / 1000)).toLocaleString('en-US')} s · Life`;
   if (document.title !== title) document.title = title;
 }
 
@@ -1195,7 +1245,7 @@ addEventListener('storage', e => {
     else if (was !== 'done' && Date.now() - run.doneAt < 60000) startAlarm();
     Timer.sync(); syncBeat();
   } else if (e.key === 'chrono:sw') {
-    Object.assign(W, store.get('sw', {})); renderSwUI(); syncWake();
+    Object.assign(W, loadSw()); renderSwUI(); syncWake();
   } else if (e.key === 'chrono:prefs') {
     const { mode, theme } = prefs, faceWas = prefs.faces[mode];
     Object.assign(prefs, cleanPrefs(store.get('prefs', {})), { mode });
